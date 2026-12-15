@@ -1127,6 +1127,8 @@ struct LaunchpadView: View {
                         }
                     }
                     // 不再额外内缩：第一个 chip 的左缘和网格内容左缘对齐。
+                    // 溢出时给尾部箭头让出位置，避免最后一个 chip 被箭头压住。
+                    .padding(.trailing, categoryBarContentWidth > barGeo.size.width + 1 ? 52 : 0)
                     .background {
                         GeometryReader { contentGeo in
                             Color.clear
