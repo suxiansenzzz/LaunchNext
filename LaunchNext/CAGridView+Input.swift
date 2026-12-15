@@ -331,26 +331,30 @@ extension CAGridView {
         let location = convert(event.locationInWindow, from: nil)
         // print("🖱️ [CAGrid] mouseDown at \(location)")
 
-        if let (item, index) = itemAt(location) {
-            // print("🖱️ [CAGrid] Hit item: \(item.name) at index \(index)")
-            // Reopening a folder immediately after dismissal may be classified
-            // as a double click by AppKit; it is still a complete open gesture.
-            let isFolder: Bool
-            if case .folder = item { isFolder = true } else { isFolder = false }
-            if event.clickCount == 1 || isFolder {
-                // 添加点击效果动画
-                setPressedIndex(index)
-                dragStartPoint = location
+        let hit = itemAt(location)
+        // 空槽位（.empty 占位）没有真实图标，按压与拖拽都没有意义。
+        // 与真正的空白一样处理：单击关闭启动台，横向拖动翻页。
+        let hitEmptySlot: Bool = {
+            if case .empty? = hit?.0 { return true }
+            return false
+        }()
 
-                // 启动长按计时器（用于开始拖拽）
-                // 注意：必须添加到 .common 模式，否则在鼠标追踪期间不会触发
-                longPressTimer?.invalidate()
-                let timer = Timer(timeInterval: longPressDuration, repeats: false) { [weak self] _ in
-                    self?.startDragging(item: item, index: index, at: location)
-                }
-                RunLoop.main.add(timer, forMode: .common)
-                longPressTimer = timer
+        if let (item, index) = hit, !hitEmptySlot {
+            // 拖动必须与点击次数解耦：上一次点击后如果还在系统双击间隔内，
+            // 第二次按下会带 clickCount = 2，旧写法直接跳过按下状态与长按计时器，
+            // 结果第二次拖动完全没有反应（「图标拖不动」）。
+            setPressedIndex(index)
+            pressedClickCount = max(event.clickCount, 1)
+            dragStartPoint = location
+
+            // 启动长按计时器（用于开始拖拽）
+            // 注意：必须添加到 .common 模式，否则在鼠标追踪期间不会触发
+            longPressTimer?.invalidate()
+            let timer = Timer(timeInterval: longPressDuration, repeats: false) { [weak self] _ in
+                self?.startDragging(item: item, index: index, at: location)
             }
+            RunLoop.main.add(timer, forMode: .common)
+            longPressTimer = timer
         } else {
             // 点击空白区域 - 开始页面拖拽模式
             // print("🖱️ [CAGrid] Hit empty area, starting page drag")
@@ -470,8 +474,16 @@ extension CAGridView {
             // 恢复点击效果
             setPressedIndex(nil)
 
-            // 检查是否在同一个 item 上释放
-            if let (item, index) = itemAt(location), index == idx {
+            let hit = itemAt(location)
+            let hitIsFolder: Bool = {
+                if case .folder? = hit?.0 { return true }
+                return false
+            }()
+
+            // 只有单击才触发打开；双击的第二下只用来允许拖动，避免重复打开。
+            // 文件夹例外：关掉面板后快速再点，第二下 clickCount 会是 2，
+            // 这里若不放开，就会表现成「文件夹点不开」。
+            if pressedClickCount == 1 || hitIsFolder, let (item, index) = hit, index == idx {
                 if isBatchSelectionMode {
                     if case .app(let app) = item {
                         toggleBatchSelection(forAppPath: app.url.path)

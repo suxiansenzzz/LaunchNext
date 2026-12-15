@@ -187,6 +187,9 @@ final class CAGridView: NSView, CALayerDelegate, NSDraggingSource {
     var longPressTimer: Timer?
     let longPressDuration: TimeInterval = 0.5
     var pressedIndex: Int?
+    // mouseUp 的 event.clickCount 在本机实测恒为 0，不能用来判定单击。
+    // 改为在 mouseDown 时记录，判定「抬起时是否仍是单击」。
+    var pressedClickCount: Int = 1
 
     // 跨页拖拽
     var edgeDragTimer: Timer?
