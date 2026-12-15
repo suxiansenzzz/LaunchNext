@@ -71,7 +71,6 @@ struct SettingsView: View {
     @State private var shortcutCaptureMonitor: Any?
     @State private var shortcutCaptureTimeout: DispatchWorkItem?
     @State private var shortcutConflictDetected = false
-    @State private var settingsWindowReference = SettingsWindowReference()
     @State private var pendingShortcut: AppStore.HotKeyConfiguration?
     @State private var cachedAllAppEntries: [AppEntry] = []
     @State private var allAppsVisibleLimit: Int = 10
@@ -233,14 +232,7 @@ struct SettingsView: View {
             .padding(.top, 12)
             .padding(.trailing, 16)
         }
-        .frame(minWidth: 820, idealWidth: 820, minHeight: 640, idealHeight: 640)
-        // sheet 会按内容的理想高度撑开窗口；滚动内容把 1630pt 报上去，窗口就被撑到
-        // 屏幕外并裁切，滚动视图的可视高度也等于内容高度，于是完全滚不动。
-        // 上面显式给出 idealWidth/idealHeight，把窗口的初始尺寸钉在可视范围内。
-        .background(
-            SettingsWindowProbe { settingsWindowReference.window = $0 }
-                .frame(width: 0, height: 0)
-        )
+        .frame(minWidth: 820, minHeight: 640)
         .alert(appStore.localized(.customIconTitle), isPresented: Binding(get: { iconImportError != nil }, set: { if !$0 { iconImportError = nil } })) {
             Button(appStore.localized(.okButton), role: .cancel) { iconImportError = nil }
         } message: {
@@ -670,54 +662,54 @@ private enum SettingsSection: String, CaseIterable, Identifiable {
 
     @ViewBuilder
     private func detailView(for section: SettingsSection) -> some View {
-        ZStack(alignment: .top) {
-            Rectangle()
-                .fill(.ultraThinMaterial)
-                .frame(height: 160)
-                .mask(
-                    LinearGradient(
-                        gradient: Gradient(colors: [Color.white.opacity(1), Color.white.opacity(0)]),
-                        startPoint: .top,
-                        endPoint: .bottom
+        GeometryReader { proxy in
+            ZStack(alignment: .top) {
+                Rectangle()
+                    .fill(.ultraThinMaterial)
+                    .frame(height: 160)
+                    .mask(
+                        LinearGradient(
+                            gradient: Gradient(colors: [Color.white.opacity(1), Color.white.opacity(0)]),
+                            startPoint: .top,
+                            endPoint: .bottom
+                        )
                     )
-                )
-                .allowsHitTesting(false)
+                    .allowsHitTesting(false)
 
-            VStack(alignment: .leading, spacing: 16) {
-                Text(appStore.localized(section.localizationKey))
-                    .font(.title3.bold())
-                    .padding(.horizontal, 24)
-
-                // 每个 tab 的内容都在滚动容器里；高度由外部决定，
-                // 不再按内容的理想高度撑开容器，否则内容超出时无法滚动。
-                // 保留滚动条（含 AX 滚动区域），键盘与辅助功能也能滚动。
-                ScrollView(.vertical) {
-                    scrollContent(for: section)
-                        // Keep glass overflow inside the scroll viewport,
-                        // rather than clipping it at the card's side edges.
+                VStack(alignment: .leading, spacing: 16) {
+                    Text(appStore.localized(section.localizationKey))
+                        .font(.title3.bold())
                         .padding(.horizontal, 24)
-                }
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-                .scrollBounceBehavior(.basedOnSize)
 
-                if section == .general {
-                    // Reserve the controls' native height and anchor them
-                    // to the panel bottom independently of the cards above.
-                    generalActions
-                        .fixedSize(horizontal: false, vertical: true)
+                    ScrollView(showsIndicators: false) {
+                        scrollContent(for: section)
+                            // Keep glass overflow inside the scroll viewport,
+                            // rather than clipping it at the card's side edges.
+                            .padding(.horizontal, 24)
+                    }
+                    // 滚动视口高度由 GeometryReader 给出，内容始终可滚动。
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .scrollBounceBehavior(.basedOnSize)
+
+                    if section == .general {
+                        // Reserve the controls' native height and anchor them
+                        // to the panel bottom independently of the cards above.
+                        generalActions
+                            .fixedSize(horizontal: false, vertical: true)
+                            .padding(.horizontal, 24)
+                            .padding(.bottom, 16)
+                    }
+                }
+                .padding(.top, 16)
+                .frame(width: proxy.size.width, height: proxy.size.height, alignment: .topLeading)
+            }
+            .background(.ultraThinMaterial)
+            .overlay(alignment: .bottom) {
+                if section == .updates {
+                    updatesFloatingBar
                         .padding(.horizontal, 24)
                         .padding(.bottom, 16)
                 }
-            }
-            .padding(.top, 16)
-            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-        }
-        .background(.ultraThinMaterial)
-        .overlay(alignment: .bottom) {
-            if section == .updates {
-                updatesFloatingBar
-                    .padding(.horizontal, 24)
-                    .padding(.bottom, 16)
             }
         }
     }
@@ -731,6 +723,7 @@ private enum SettingsSection: String, CaseIterable, Identifiable {
         } else {
             VStack(alignment: .leading, spacing: 24) {
                 content(for: section)
+                Spacer(minLength: 0)
             }
             .padding(.top, 12)
             .padding(.bottom, section == .updates ? 92 : 0)
@@ -2451,7 +2444,11 @@ private enum SettingsSection: String, CaseIterable, Identifiable {
 
     private func activateSettingsWindow() {
         NSApp.activate(ignoringOtherApps: true)
-        guard let window = settingsWindowReference.window ?? NSApp.keyWindow ?? NSApp.mainWindow else { return }
+        // 从 NSApp 反查 sheet 窗口，不在视图树里塞探针视图（之前那样会破坏设置页布局）。
+        let sheetWindow = NSApp.keyWindow?.attachedSheet
+            ?? NSApp.mainWindow?.attachedSheet
+            ?? NSApp.windows.first { $0.isSheet && $0.isVisible }
+        guard let window = sheetWindow ?? NSApp.keyWindow ?? NSApp.mainWindow else { return }
         window.makeKeyAndOrderFront(nil)
         window.makeFirstResponder(window.contentView)
     }
@@ -6690,34 +6687,6 @@ private enum SettingsSection: String, CaseIterable, Identifiable {
                 .stroke(Color.white.opacity(0.18), lineWidth: 1.4)
         )
         .padding(.bottom, 12)
-    }
-}
-
-// 按住 sheet 实际所在的窗口，供快捷键录制时把它激活成 key window。
-private final class SettingsWindowReference {
-    weak var window: NSWindow?
-}
-
-private struct SettingsWindowProbe: NSViewRepresentable {
-    let onResolve: (NSWindow?) -> Void
-
-    func makeNSView(context: Context) -> NSView {
-        let view = ProbeView()
-        view.onWindowChange = onResolve
-        return view
-    }
-
-    func updateNSView(_ nsView: NSView, context: Context) {
-        (nsView as? ProbeView)?.onWindowChange = onResolve
-    }
-
-    private final class ProbeView: NSView {
-        var onWindowChange: ((NSWindow?) -> Void)?
-
-        override func viewDidMoveToWindow() {
-            super.viewDidMoveToWindow()
-            onWindowChange?(window)
-        }
     }
 }
 
