@@ -2869,6 +2869,12 @@ private enum SettingsSection: String, CaseIterable, Identifiable {
                 .foregroundStyle(.secondary)
                 .padding(.top, -20)
 
+            sortOrderCard
+                .padding(.top, -10)
+
+            screenTargetCard
+                .padding(.top, -10)
+
             applicationIconCard
                 .padding(.top, -15)
 
@@ -2923,6 +2929,79 @@ private enum SettingsSection: String, CaseIterable, Identifiable {
                     .foregroundStyle(Color.red)
             }
         }
+    }
+
+    private var sortOrderCard: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            HStack(alignment: .center, spacing: 16) {
+                Text(appStore.localized(.sortOrderTitle))
+                    .font(.headline)
+                Spacer()
+                Picker("", selection: $appStore.sortMode) {
+                    ForEach(AppStore.LaunchpadSortMode.allCases) { mode in
+                        Text(appStore.localized(mode.localizationKey)).tag(mode)
+                    }
+                }
+                .labelsHidden()
+                .pickerStyle(.menu)
+                .frame(maxWidth: 220)
+            }
+
+            Divider()
+
+            HStack(alignment: .center, spacing: 16) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(appStore.localized(.tidyLayoutTitle))
+                        .font(.subheadline.weight(.semibold))
+                    Text(appStore.localized(.tidyLayoutDescription))
+                        .font(.footnote)
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                Spacer(minLength: 8)
+                Button {
+                    appStore.tidyLayout()
+                } label: {
+                    Text(appStore.localized(.tidyLayoutAction))
+                }
+                .buttonStyle(.bordered)
+            }
+        }
+        .padding(12)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(
+            RoundedRectangle(cornerRadius: 16, style: .continuous)
+                .fill(Color(nsColor: .windowBackgroundColor))
+        )
+    }
+
+    private var screenTargetCard: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            HStack(alignment: .center, spacing: 16) {
+                Text(appStore.localized(.launchpadScreenTitle))
+                    .font(.headline)
+                Spacer()
+                Picker("", selection: $appStore.screenTarget) {
+                    ForEach(AppStore.LaunchpadScreenTarget.allCases) { target in
+                        Text(appStore.localized(target.localizationKey)).tag(target)
+                    }
+                }
+                .labelsHidden()
+                .pickerStyle(.menu)
+                .frame(maxWidth: 220)
+            }
+
+            Text(appStore.localized(.launchpadScreenDescription))
+                .font(.footnote)
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+        .padding(12)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(
+            RoundedRectangle(cornerRadius: 16, style: .continuous)
+                .fill(Color(nsColor: .windowBackgroundColor))
+        )
     }
 
     private var loginLayoutCard: some View {

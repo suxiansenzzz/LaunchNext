@@ -75,6 +75,7 @@ struct CAGridViewRepresentable: NSViewRepresentable {
 
         let launchApp: (AppInfo) -> Void = { app in
             onOpenApp?(app)
+            appStore.recordLaunch(of: app)
             AppDelegate.shared?.hideWindow()
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) {
                 if !NSWorkspace.shared.open(app.url) {

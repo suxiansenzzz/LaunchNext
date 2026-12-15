@@ -1648,7 +1648,27 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSGestureR
         let mouse = NSEvent.mouseLocation
         // CGRect.contains misses a pointer pinned to the top edge (y == maxY),
         // which is where a top hot corner fires.
-        return NSScreen.screens.first { NSMouseInRect(mouse, $0.frame, false) }
+        let mouseScreen = NSScreen.screens.first { NSMouseInRect(mouse, $0.frame, false) }
+        switch appStore.screenTarget {
+        case .mouse:
+            return mouseScreen
+        case .main, .frontmost:
+            // NSScreen.main 是键盘焦点窗口所在屏幕，也即主屏 / 当前激活应用所在屏幕
+            return NSScreen.main ?? mouseScreen
+        case .dock:
+            return dockScreen() ?? mouseScreen
+        }
+    }
+
+    /// Dock 所在屏幕：可见区域比整屏在 Dock 边缘少一条，以此定位。
+    private func dockScreen() -> NSScreen? {
+        NSScreen.screens.first { screen in
+            let frame = screen.frame
+            let visible = screen.visibleFrame
+            return visible.minY > frame.minY      // Dock 在底部
+                || visible.minX > frame.minX      // Dock 在左侧
+                || visible.maxX < frame.maxX      // Dock 在右侧
+        }
     }
 
     // MARK: - Window animation helpers

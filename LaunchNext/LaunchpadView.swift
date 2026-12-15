@@ -1537,6 +1537,7 @@ struct LaunchpadView: View {
     }
 
     private func launchApp(_ app: AppInfo) {
+        appStore.recordLaunch(of: app)
         AppDelegate.shared?.hideWindow()
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) {
             if !NSWorkspace.shared.open(app.url) {

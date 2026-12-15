@@ -377,9 +377,16 @@ final class AppStore: ObservableObject {
     static let iconLabelFontWeightKey = "iconLabelFontWeight"
     static let showQuickRefreshButtonKey = "showQuickRefreshButton"
     static let lockLayoutKey = "lockLayoutEnabled"
+    static let sortModeKey = "launchpadSortMode"
+    static let appUsageKey = "launchpadAppUsageTimestamps"
+    static let screenTargetKey = "launchpadScreenTarget"
+    static let iconTintEnabledKey = "iconTintEnabled"
+    static let iconTintColorKey = "iconTintColor"
     static let rememberPageKey = "rememberLastPage"
     static let rememberedPageIndexKey = "rememberedPageIndex"
     static let globalHotKeyKey = "globalHotKeyConfiguration"
+    // 区分「从未设置（用默认 ⌘Space）」与「用户主动清除」两种状态
+    static let globalHotKeyDisabledKey = "globalHotKeyDisabled"
     static let hoverMagnificationKey = "enableHoverMagnification"
     static let hoverMagnificationScaleKey = "hoverMagnificationScale"
     static let activePressEffectKey = "enableActivePressEffect"
@@ -710,14 +717,69 @@ final class AppStore: ObservableObject {
             126: "↑"
         ]
     }
+
+    enum LaunchpadSortMode: String, CaseIterable, Identifiable {
+        case manual
+        case nameAscending
+        case nameDescending
+        case recentlyUsed
+        case leastRecentlyUsed
+        case dateAdded
+
+        var id: String { rawValue }
+
+        var localizationKey: LocalizationKey {
+            switch self {
+            case .manual: return .sortModeManual
+            case .nameAscending: return .sortModeNameAscending
+            case .nameDescending: return .sortModeNameDescending
+            case .recentlyUsed: return .sortModeRecentlyUsed
+            case .leastRecentlyUsed: return .sortModeLeastRecentlyUsed
+            case .dateAdded: return .sortModeDateAdded
+            }
+        }
+    }
+
+    enum LaunchpadScreenTarget: String, CaseIterable, Identifiable {
+        case mouse
+        case main
+        case frontmost
+        case dock
+
+        var id: String { rawValue }
+
+        var localizationKey: LocalizationKey {
+            switch self {
+            case .mouse: return .launchpadScreenMouse
+            case .main: return .launchpadScreenMain
+            case .frontmost: return .launchpadScreenFrontmost
+            case .dock: return .launchpadScreenDock
+            }
+        }
+    }
+
     @Published var apps: [AppInfo] = [] {
         // 分类派生索引随 apps 的任何变更（含 append/remove）失效，避免逐次全量重算。
         didSet { categoryIndexCache = nil }
     }
     @Published var folders: [FolderInfo] = []
     let searchEngine = LaunchpadSearchEngine()
+    /// 排序模式切换时正在规范化顺序，避免 items.didSet 递归
+    private var isNormalizingItemOrder = false
+    private let sortMetadataLock = NSLock()
+    private var appUsageDates: [String: Date] = AppStore.loadAppUsageDates()
+    private var appInstallDates: [String: Date] = [:]
     @Published var items: [LaunchpadItem] = [] {
         didSet {
+            if !isNormalizingItemOrder, sortMode != .manual {
+                let normalized = sortedItems(items, mode: sortMode)
+                if normalized.map(\.id) != items.map(\.id) {
+                    isNormalizingItemOrder = true
+                    items = normalized
+                    isNormalizingItemOrder = false
+                    return
+                }
+            }
             refreshSearchIndex()
         }
     }
@@ -1861,6 +1923,31 @@ final class AppStore: ObservableObject {
             guard isLayoutLocked != oldValue else { return }
             UserDefaults.standard.set(isLayoutLocked, forKey: AppStore.lockLayoutKey)
             triggerGridRefresh()
+        }
+    }
+
+    @Published var sortMode: LaunchpadSortMode = {
+        guard let raw = UserDefaults.standard.string(forKey: AppStore.sortModeKey),
+              let mode = LaunchpadSortMode(rawValue: raw) else { return .manual }
+        return mode
+    }() {
+        didSet {
+            guard sortMode != oldValue else { return }
+            UserDefaults.standard.set(sortMode.rawValue, forKey: Self.sortModeKey)
+            applySortModeToItems()
+            triggerGridRefresh()
+            saveAllOrder()
+        }
+    }
+
+    @Published var screenTarget: LaunchpadScreenTarget = {
+        guard let raw = UserDefaults.standard.string(forKey: AppStore.screenTargetKey),
+              let target = LaunchpadScreenTarget(rawValue: raw) else { return .mouse }
+        return target
+    }() {
+        didSet {
+            guard screenTarget != oldValue else { return }
+            UserDefaults.standard.set(screenTarget.rawValue, forKey: Self.screenTargetKey)
         }
     }
 
@@ -5229,6 +5316,7 @@ final class AppStore: ObservableObject {
     }
 
     private func applyGridReorder(from source: Int, to target: Int, cascading: Bool) {
+        switchToManualOrderForEditing()
         let snapshot = items
         let occupied = snapshot.map { item in
             if case .empty = item { return false }
@@ -5655,6 +5743,149 @@ final class AppStore: ObservableObject {
         } catch {
             print("LaunchNext: Error saving order data: \(error)")
         }
+    }
+
+    // MARK: - 排序与整理
+
+    func applySortModeToItems() {
+        guard sortMode != .manual else { return }
+        let normalized = sortedItems(items, mode: sortMode)
+        guard normalized.map(\.id) != items.map(\.id) else { return }
+        items = normalized
+    }
+
+    /// 移除所有空位，让应用按当前顺序紧凑排列。
+    func tidyLayout() {
+        let compacted = items.filter { item in
+            if case .empty = item { return false }
+            return true
+        }
+        guard compacted.count != items.count else { return }
+        items = filteredItemsRemovingHidden(from: compacted)
+        clampCurrentPageWithinBounds()
+        triggerGridRefresh()
+        saveAllOrder()
+    }
+
+    /// 记录应用最后一次启动时间，供「最近使用 / 最久未用」排序使用。
+    func recordLaunch(of app: AppInfo) {
+        let path = standardizedFilePath(app.url.path)
+        sortMetadataLock.lock()
+        appUsageDates[path] = Date()
+        if appUsageDates.count > 400 {
+            let trimmed = appUsageDates
+                .sorted { $0.value > $1.value }
+                .prefix(400)
+            appUsageDates = Dictionary(uniqueKeysWithValues: trimmed.map { ($0.key, $0.value) })
+        }
+        let snapshot = appUsageDates
+        sortMetadataLock.unlock()
+        Self.persistAppUsageDates(snapshot)
+    }
+
+    private static func loadAppUsageDates() -> [String: Date] {
+        guard let data = UserDefaults.standard.data(forKey: AppStore.appUsageKey),
+              let decoded = try? JSONDecoder().decode([String: Date].self, from: data) else {
+            return [:]
+        }
+        return decoded
+    }
+
+    private static func persistAppUsageDates(_ dates: [String: Date]) {
+        guard let data = try? JSONEncoder().encode(dates) else { return }
+        UserDefaults.standard.set(data, forKey: AppStore.appUsageKey)
+    }
+
+    private func sortedItems(_ source: [LaunchpadItem], mode: LaunchpadSortMode) -> [LaunchpadItem] {
+        guard mode != .manual else { return source }
+
+        var sortable: [(item: LaunchpadItem, index: Int, name: String, path: String?, url: URL?)] = []
+        var empties: [LaunchpadItem] = []
+        sortable.reserveCapacity(source.count)
+
+        for (index, item) in source.enumerated() {
+            if case .empty = item {
+                empties.append(item)
+                continue
+            }
+            let path: String?
+            let url: URL?
+            switch item {
+            case .app(let app):
+                path = standardizedFilePath(app.url.path)
+                url = app.url
+            case .missingApp(let placeholder):
+                path = standardizedFilePath(placeholder.bundlePath)
+                url = URL(fileURLWithPath: placeholder.bundlePath)
+            default:
+                path = nil
+                url = nil
+            }
+            sortable.append((item, index, item.name, path, url))
+        }
+
+        sortMetadataLock.lock()
+        let usage = appUsageDates
+        sortMetadataLock.unlock()
+        // 只有按添加日期排序时才需要读取 bundle 时间，避免其他模式产生磁盘 IO
+        let installDates: [String: Date] = mode == .dateAdded
+            ? installDateSnapshot(for: sortable.compactMap { entry in
+                guard let path = entry.path, let url = entry.url else { return nil }
+                return (path: path, url: url)
+            })
+            : [:]
+
+        sortable.sort { lhs, rhs in
+            let nameOrder = lhs.name.localizedStandardCompare(rhs.name)
+            switch mode {
+            case .manual:
+                break
+            case .nameAscending:
+                if nameOrder != .orderedSame { return nameOrder == .orderedAscending }
+            case .nameDescending:
+                if nameOrder != .orderedSame { return nameOrder == .orderedDescending }
+            case .recentlyUsed, .leastRecentlyUsed:
+                let left = lhs.path.flatMap { usage[$0] } ?? .distantPast
+                let right = rhs.path.flatMap { usage[$0] } ?? .distantPast
+                if left != right {
+                    return mode == .recentlyUsed ? left > right : left < right
+                }
+            case .dateAdded:
+                let left = lhs.path.flatMap { installDates[$0] } ?? .distantPast
+                let right = rhs.path.flatMap { installDates[$0] } ?? .distantPast
+                if left != right { return left > right }
+            }
+            if nameOrder != .orderedSame { return nameOrder == .orderedAscending }
+            return lhs.index < rhs.index
+        }
+
+        return sortable.map(\.item) + empties
+    }
+
+    /// 读取应用 bundle 的创建时间作为「添加日期」，带缓存避免重复 IO。
+    private func installDateSnapshot(for entries: [(path: String, url: URL)]) -> [String: Date] {
+        sortMetadataLock.lock()
+        let cached = appInstallDates
+        sortMetadataLock.unlock()
+
+        var resolved = cached
+        for entry in entries where resolved[entry.path] == nil {
+            let values = try? entry.url.resourceValues(forKeys: [.creationDateKey, .contentModificationDateKey])
+            resolved[entry.path] = values?.creationDate
+                ?? values?.contentModificationDate
+                ?? Date.distantPast
+        }
+
+        sortMetadataLock.lock()
+        appInstallDates = resolved
+        sortMetadataLock.unlock()
+        return resolved
+    }
+
+    /// 非自定义排序时用户拖拽图标，视为要回到自定义顺序。
+    private func switchToManualOrderForEditing() {
+        guard sortMode != .manual else { return }
+        sortMode = .manual
     }
 
     // 触发文件夹更新，通知所有相关视图刷新图标

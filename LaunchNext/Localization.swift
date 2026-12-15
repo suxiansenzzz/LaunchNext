@@ -261,6 +261,22 @@ enum LocalizationKey: String {
     case launchAtLoginDescription
     case lockLayoutTitle
     case lockLayoutDescription
+    case sortOrderTitle
+    case sortModeManual
+    case sortModeNameAscending
+    case sortModeNameDescending
+    case sortModeRecentlyUsed
+    case sortModeLeastRecentlyUsed
+    case sortModeDateAdded
+    case tidyLayoutTitle
+    case tidyLayoutAction
+    case tidyLayoutDescription
+    case launchpadScreenTitle
+    case launchpadScreenMouse
+    case launchpadScreenMain
+    case launchpadScreenFrontmost
+    case launchpadScreenDock
+    case launchpadScreenDescription
     case categoryAllApps
     case categoryBrowserClose
     case categoryBooks
@@ -789,6 +805,22 @@ final class LocalizationManager {
                 .launchAtLoginDescription: "After logging into macOS, LaunchNext starts in the background without showing its window.",
                 .lockLayoutTitle: "Lock layout",
                 .lockLayoutDescription: "Prevent rearranging apps and folders until you turn this off.",
+                .sortOrderTitle: "Sort order",
+                .sortModeManual: "Custom",
+                .sortModeNameAscending: "Name (A–Z)",
+                .sortModeNameDescending: "Name (Z–A)",
+                .sortModeRecentlyUsed: "Recently used",
+                .sortModeLeastRecentlyUsed: "Least recently used",
+                .sortModeDateAdded: "Date added",
+                .tidyLayoutTitle: "Tidy up",
+                .tidyLayoutAction: "Tidy up",
+                .tidyLayoutDescription: "Remove empty slots and keep icons packed in order.",
+                .launchpadScreenTitle: "Show Launchpad on",
+                .launchpadScreenMouse: "Display with pointer",
+                .launchpadScreenMain: "Main display",
+                .launchpadScreenFrontmost: "Active app's display",
+                .launchpadScreenDock: "Display with Dock",
+                .launchpadScreenDescription: "Choose which display the Launchpad opens on. It falls back to the pointer's display when the target is unavailable.",
                 .categoryAllApps: "All",
                 .categoryBrowserClose: "Close category view",
                 .categoryBooks: "Books",
@@ -1714,6 +1746,22 @@ final class LocalizationManager {
                 .launchAtLoginDescription: "登录后自动后台启动 LaunchNext，窗口保持隐藏，可随时用快捷键唤出。",
                 .lockLayoutTitle: "锁定布局",
                 .lockLayoutDescription: "启用后将禁止拖动图标或文件夹，关闭后可继续调整。",
+                .sortOrderTitle: "排序方式",
+                .sortModeManual: "自定义",
+                .sortModeNameAscending: "名称升序（A–Z）",
+                .sortModeNameDescending: "名称降序（Z–A）",
+                .sortModeRecentlyUsed: "最近使用",
+                .sortModeLeastRecentlyUsed: "最久未用",
+                .sortModeDateAdded: "添加日期",
+                .tidyLayoutTitle: "整理空位",
+                .tidyLayoutAction: "整理空位",
+                .tidyLayoutDescription: "移除图标之间的空位，让应用按当前顺序紧凑排列。",
+                .launchpadScreenTitle: "启动台显示屏幕",
+                .launchpadScreenMouse: "鼠标所在屏幕",
+                .launchpadScreenMain: "主屏幕",
+                .launchpadScreenFrontmost: "当前激活应用的屏幕",
+                .launchpadScreenDock: "Dock 所在屏幕",
+                .launchpadScreenDescription: "选择唤出启动台时所在的屏幕；目标屏幕不可用时会回退到鼠标所在屏幕。",
                 .categoryAllApps: "全部",
                 .categoryBrowserClose: "关闭分类视图",
                 .categoryBooks: "图书",
