@@ -1157,9 +1157,10 @@ struct LaunchpadView: View {
                                 let target = max(0, categoryBarAnchor - Self.categoryBarStep)
                                 categoryBarAnchor = target
                                 withAnimation(LNAnimations.panelFade) {
-                                    proxy.scrollTo(categories.indices.contains(target)
-                                                   ? AnyHashable(categories[target])
-                                                   : AnyHashable(Self.categoryBarAllChipID),
+                                    // 回到 0 时必须停在「全部」，否则它会永久留在可视区左侧。
+                                    proxy.scrollTo(target == 0
+                                                   ? AnyHashable(Self.categoryBarAllChipID)
+                                                   : AnyHashable(categories[target]),
                                                    anchor: .leading)
                                 }
                             }
@@ -1294,6 +1295,13 @@ struct LaunchpadView: View {
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+        // 面板下方的空白原来没有任何手势，点了像死区；点空白应收起面板，
+        // 而不是穿透到「关闭整个启动台」。
+        .background {
+            Color.clear
+                .contentShape(Rectangle())
+                .onTapGesture { appStore.closeCategoryBrowser() }
+        }
         .transition(.opacity)
     }
 
