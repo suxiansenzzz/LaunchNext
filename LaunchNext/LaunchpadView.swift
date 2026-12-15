@@ -1201,16 +1201,15 @@ struct LaunchpadView: View {
     private func categoryBarStepButton(systemName: String,
                                        disabled: Bool,
                                        action: @escaping () -> Void) -> some View {
-        Button(action: action) {
+        Button(action: { if !disabled { action() } }) {
             Image(systemName: systemName)
-                .font(.system(size: 9, weight: .bold))
-                .foregroundStyle(Color.primary.opacity(disabled ? 0.25 : 0.75))
+                .font(.system(size: 10, weight: .bold))
+                .foregroundStyle(Color.primary.opacity(disabled ? 0.28 : 0.85))
                 .frame(width: 20, height: 20)
-                .background(Circle().fill(.regularMaterial))
-                .overlay(Circle().strokeBorder(Color.primary.opacity(0.08), lineWidth: 0.8))
+                .background(Circle().fill(Color.primary.opacity(0.07)))
+                .overlay(Circle().strokeBorder(Color.primary.opacity(0.10), lineWidth: 0.8))
         }
         .buttonStyle(.plain)
-        .disabled(disabled)
         .help(disabled ? "" : "查看更多分类")
     }
 
