@@ -173,17 +173,14 @@ private struct HeaderDragCatcher: NSViewRepresentable {
         private var didMove = false
 
         override func mouseDown(with event: NSEvent) {
-            guard let window, isDraggable, window.isMovable else {
-                onTap?()
-                return
-            }
+            guard let window else { return }
             initialWindowOrigin = window.frame.origin
             initialMouseLocation = NSEvent.mouseLocation
             didMove = false
         }
 
         override func mouseDragged(with event: NSEvent) {
-            guard let window, isDraggable else { return }
+            guard let window, isDraggable, window.isMovable else { return }
             let current = NSEvent.mouseLocation
             let dx = current.x - initialMouseLocation.x
             let dy = current.y - initialMouseLocation.y
@@ -1140,6 +1137,10 @@ struct LaunchpadView: View {
                 .onPreferenceChange(CategoryBarContentWidthKey.self) { width in
                     categoryBarContentWidth = width
                 }
+                .onChange(of: categories.count) { newCount in
+                    // 重扫后分类数量可能变少，翻页下标要跟着收回来。
+                    categoryBarAnchor = min(categoryBarAnchor, max(0, newCount - 1))
+                }
                 // 尾部渐隐：内容超出可视宽度时给出「还能横向滚动」的暗示，
                 // 避免最后一个 chip 被边缘硬切掉半个字。
                 .mask(
@@ -1159,11 +1160,14 @@ struct LaunchpadView: View {
                                 let target = max(0, categoryBarAnchor - Self.categoryBarStep)
                                 categoryBarAnchor = target
                                 withAnimation(LNAnimations.panelFade) {
-                                    // 回到 0 时必须停在「全部」，否则它会永久留在可视区左侧。
-                                    proxy.scrollTo(target == 0
-                                                   ? AnyHashable(Self.categoryBarAllChipID)
-                                                   : AnyHashable(categories[target]),
-                                                   anchor: .leading)
+                                    // 分类可能因重扫而变少，取下标前必须校验。
+                                    if target == 0 || !categories.indices.contains(target) {
+                                        proxy.scrollTo(AnyHashable(Self.categoryBarAllChipID),
+                                                       anchor: .leading)
+                                    } else {
+                                        proxy.scrollTo(AnyHashable(categories[target]),
+                                                       anchor: .leading)
+                                    }
                                 }
                             }
                             categoryBarStepButton(systemName: "chevron.right",
@@ -2899,7 +2903,6 @@ extension LaunchpadView {
         guard !filteredItems.isEmpty else { return event }
         let code = event.keyCode
 
-        guard !filteredItems.isEmpty else { return event }
         // A fresh key press may bounce at an edge again; its repeats may not.
         if !event.isARepeat { edgeBounceUsed = false }
 

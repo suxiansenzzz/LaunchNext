@@ -1966,15 +1966,38 @@ final class AppStore: ObservableObject {
     }() {
         didSet {
             guard sortMode != oldValue else { return }
+            // 离开「自定义」前留一份手工布局顺序：排序模式会重写 items，
+            // 没有快照的话用户切回自定义也找不回原来的摆放。
+            if oldValue == .manual {
+                UserDefaults.standard.set(items.map(\.id), forKey: Self.manualOrderSnapshotKey)
+            }
             UserDefaults.standard.set(sortMode.rawValue, forKey: Self.sortModeKey)
             applySortModeToItems()
+            if sortMode == .manual {
+                restoreManualOrderSnapshot()
+            }
             triggerGridRefresh()
             saveAllOrder()
         }
     }
 
-    @Published var screenTarget: LaunchpadScreenTarget = {
-        guard let raw = UserDefaults.standard.string(forKey: AppStore.screenTargetKey),
+    private static let manualOrderSnapshotKey = "launchpadManualOrderSnapshot"
+
+    /// 从快照恢复自定义布局顺序；快照之后新增的条目按现有顺序补到末尾。
+    private func restoreManualOrderSnapshot() {
+        guard let ids = UserDefaults.standard.stringArray(forKey: Self.manualOrderSnapshotKey),
+              !ids.isEmpty else { return }
+        let lookup = Dictionary(uniqueKeysWithValues: items.map { ($0.id, $0) })
+        var reordered = ids.compactMap { lookup[$0] }
+        let known = Set(ids)
+        reordered.append(contentsOf: items.filter { !known.contains($0.id) })
+        guard reordered.count == items.count else { return }
+        isNormalizingItemOrder = true
+        items = reordered
+        isNormalizingItemOrder = false
+    }
+
+    @Published var screenTarget: LaunchpadScreenTarget = {        guard let raw = UserDefaults.standard.string(forKey: AppStore.screenTargetKey),
               let target = LaunchpadScreenTarget(rawValue: raw) else { return .mouse }
         return target
     }() {

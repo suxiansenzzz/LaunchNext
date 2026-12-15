@@ -139,7 +139,8 @@ extension CAGridView {
     }
 
     private func makeTrashDropZoneLayer() -> CALayer {
-        let scale = NSScreen.main?.backingScaleFactor ?? 2
+        // 跟随窗口所在屏幕的倍率，副屏/3x 屏上才不会按主屏倍率渲染发虚。
+        let scale = window?.backingScaleFactor ?? layer?.contentsScale ?? 2
         let zone = CALayer()
         zone.name = "trashDropZone"
         zone.cornerRadius = 16
