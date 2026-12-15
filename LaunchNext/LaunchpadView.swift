@@ -681,62 +681,83 @@ struct LaunchpadView: View {
                         handleHeaderBackgroundTap()
                     }
             }
-            ZStack {
-                HStack(spacing: 8) {
-                    Image(systemName: "magnifyingglass")
-                        .foregroundStyle(.secondary)
-                    TextField(appStore.localized(.searchPlaceholder), text: $appStore.searchText)
-                        .textFieldStyle(.plain)
-                }
-                .padding(.vertical, 8)
-                .padding(.horizontal, 12)
-                .liquidGlass(in: RoundedRectangle(cornerRadius: 16, style: .continuous))
-                .overlay(
-                    RoundedRectangle(cornerRadius: 16, style: .continuous)
-                        .strokeBorder(Color.white.opacity(0.08), lineWidth: 1)
-                )
-                .frame(maxWidth: 480)
-                .disabled(isFolderOpen)
-                .onChange(of: appStore.searchQuery) {
-                    guard !isFolderOpen, appStore.layoutRevealRequest == nil else { return }
-                    let query = appStore.searchQuery
-                    // 避免在视图更新周期内直接发布变化，推迟到下一循环
-                    let maxPageIndex = max(pages.count - 1, 0)
-                    DispatchQueue.main.async {
-                        guard appStore.searchQuery == query, appStore.layoutRevealRequest == nil else { return }
-                        appStore.currentPage = 0
-                        if appStore.currentPage > maxPageIndex {
-                            appStore.currentPage = maxPageIndex
-                        }
+            VStack(spacing: 10) {
+                ZStack {
+                    HStack(spacing: 8) {
+                        Image(systemName: "magnifyingglass")
+                            .foregroundStyle(.secondary)
+                        TextField(appStore.localized(.searchPlaceholder), text: $appStore.searchText)
+                            .textFieldStyle(.plain)
                     }
-                    selectedIndex = filteredItems.isEmpty ? nil : 0
-                    isKeyboardNavigationActive = false
-                    clampSelection()
-                }
-                .focused($isSearchFieldFocused)
-                .frame(maxWidth: .infinity)
+                    .padding(.vertical, 8)
+                    .padding(.leading, 12)
+                    // 工具按钮叠在玻璃右端，文字提前收住，不会钻到按钮下面。
+                    .padding(.trailing, appStore.showQuickRefreshButton ? 88 : 52)
+                    // 先撑满宽度再铺玻璃：玻璃跟着内容宽度走，才能和网格、分类栏同宽。
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .liquidGlass(in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+                    // 浅色壁纸下玻璃材质与背景几乎同亮度，靠内外双描边把边界交代清楚。
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 16, style: .continuous)
+                            .strokeBorder(Color.black.opacity(0.12), lineWidth: 1)
+                    )
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 15, style: .continuous)
+                            .strokeBorder(Color.white.opacity(0.22), lineWidth: 1)
+                            .padding(1)
+                    )
+                    .shadow(color: .black.opacity(0.10), radius: 8, y: 2)
+                    .disabled(isFolderOpen)
+                    .onChange(of: appStore.searchQuery) {
+                        guard !isFolderOpen, appStore.layoutRevealRequest == nil else { return }
+                        let query = appStore.searchQuery
+                        // 避免在视图更新周期内直接发布变化，推迟到下一循环
+                        let maxPageIndex = max(pages.count - 1, 0)
+                        DispatchQueue.main.async {
+                            guard appStore.searchQuery == query, appStore.layoutRevealRequest == nil else { return }
+                            if !query.isEmpty {
+                                appStore.closeCategoryBrowser()
+                            }
+                            appStore.currentPage = 0
+                            if appStore.currentPage > maxPageIndex {
+                                appStore.currentPage = maxPageIndex
+                            }
+                        }
+                        selectedIndex = filteredItems.isEmpty ? nil : 0
+                        isKeyboardNavigationActive = false
+                        clampSelection()
+                    }
+                    .focused($isSearchFieldFocused)
+                    .frame(maxWidth: .infinity)
 
-                HStack(spacing: 8) {
-                    Spacer()
-                    if appStore.showQuickRefreshButton {
+                    HStack(spacing: 8) {
+                        Spacer()
+                        if appStore.showQuickRefreshButton {
+                            Button {
+                                appStore.refresh()
+                            } label: {
+                                toolbarSymbol("arrow.clockwise.circle")
+                            }
+                            .buttonStyle(.plain)
+                            .help(appStore.localized(.refresh))
+                        }
                         Button {
-                            appStore.refresh()
+                            appStore.isSetting = true
                         } label: {
-                            toolbarSymbol("arrow.clockwise.circle")
+                            toolbarSymbol("ellipsis.circle")
                         }
                         .buttonStyle(.plain)
-                        .help(appStore.localized(.refresh))
                     }
-                    Button {
-                        appStore.isSetting = true
-                    } label: {
-                        toolbarSymbol("ellipsis.circle")
-                    }
-                    .buttonStyle(.plain)
+                    // 按钮压在玻璃右端，留一点内边距，别贴着描边。
+                    .padding(.trailing, 14)
+                }
+
+                if appStore.apps.count > 0 {
+                    categoryBar
                 }
             }
             .padding(.top)
-            .padding(.horizontal)
+            // 头部不再额外内缩：与网格共用同一内容宽度，搜索框、分类栏、网格左右边缘对齐。
             .background(
                 ZStack {
                     // Search and toolbar controls remain above this catcher, so
@@ -766,12 +787,6 @@ struct LaunchpadView: View {
             .opacity(isFolderOpen ? 0.1 : 1)
             .allowsHitTesting(!isFolderOpen)
             .animation(LNAnimations.folderBackdrop, value: isFolderOpen)
-
-            // 分类栏必须挂进视图树，否则分类浏览面板没有任何入口。
-            if appStore.apps.count > 0 {
-                categoryBar
-                    .padding(.horizontal)
-            }
 
             // 保持原有上下留白，去掉可见的分割线
             Spacer()
