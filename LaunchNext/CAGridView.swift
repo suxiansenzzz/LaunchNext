@@ -196,6 +196,8 @@ final class CAGridView: NSView, CALayerDelegate, NSDraggingSource {
     // 跨页拖拽
     var edgeDragTimer: Timer?
     let edgeDragThreshold: CGFloat = 60  // 边缘检测区域宽度
+    /// 上一次悬停翻页是从哪一页发起的；同一页只翻一次，避免在边缘连锁翻页。
+    var edgeDragFlippedFromPage: Int?
     let edgeDragDelay: TimeInterval = 0.4  // 触发翻页延迟
 
     // Live reorder during drag

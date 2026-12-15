@@ -1357,10 +1357,18 @@ extension CAGridView {
         let leftEdge = point.x < edgeDragThreshold
         let rightEdge = point.x > bounds.width - edgeDragThreshold
 
-        if leftEdge && currentPage > 0 {
+        // 指针离开边缘后，重置「本页已翻过」的闸门，允许下一次翻页。
+        if !leftEdge && !rightEdge {
+            edgeDragFlippedFromPage = nil
+        }
+
+        // 悬停一次只翻一页：翻完必须把指针移出边缘再移回来，否则会在边缘连锁翻页。
+        let mayFlipFromCurrentPage = edgeDragFlippedFromPage != currentPage
+
+        if leftEdge && currentPage > 0 && mayFlipFromCurrentPage {
             // 左边缘 - 翻到上一页
             startEdgeDragTimer(direction: -1)
-        } else if rightEdge, currentPage + 1 < pageCount {
+        } else if rightEdge, currentPage + 1 < pageCount, mayFlipFromCurrentPage {
             // 右边缘 - 翻到下一页（只翻已经存在的页）
             startEdgeDragTimer(direction: 1)
         } else {
@@ -1380,6 +1388,7 @@ extension CAGridView {
             // 悬停翻页不再创建新页：拖拽不会改变图标总数，悬停出来的空页既不会被填满，
             // 又会被 saveAllOrder 持久化成整页空槽（重启后仍在）。
             self.navigateToPage(targetPage, animated: true)
+            self.edgeDragFlippedFromPage = self.currentPage
             self.edgeDragTimer = nil
 
             // 翻页后继续检测

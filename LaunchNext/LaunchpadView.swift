@@ -1266,32 +1266,42 @@ struct LaunchpadView: View {
             }
             .padding(.horizontal, 6)
 
-            ScrollView {
-                LazyVGrid(columns: columns, alignment: .center, spacing: 20) {
-                    ForEach(apps) { app in
-                        Button {
-                            launchApp(app)
-                        } label: {
-                            VStack(spacing: 6) {
-                                Image(nsImage: IconStore.shared.icon(for: app))
-                                    .resizable()
-                                    .interpolation(.high)
-                                    .antialiased(true)
-                                    .frame(width: iconSize, height: iconSize)
-                                Text(app.name)
-                                    .font(.system(size: CGFloat(appStore.iconLabelFontSize) * 0.9, weight: .regular))
-                                    .lineLimit(1)
-                                    .truncationMode(.tail)
-                                    .frame(width: labelWidth)
+            GeometryReader { scrollGeo in
+                ScrollView {
+                    LazyVGrid(columns: columns, alignment: .center, spacing: 20) {
+                        ForEach(apps) { app in
+                            Button {
+                                launchApp(app)
+                            } label: {
+                                VStack(spacing: 6) {
+                                    Image(nsImage: IconStore.shared.icon(for: app))
+                                        .resizable()
+                                        .interpolation(.high)
+                                        .antialiased(true)
+                                        .frame(width: iconSize, height: iconSize)
+                                    Text(app.name)
+                                        .font(.system(size: CGFloat(appStore.iconLabelFontSize) * 0.9, weight: .regular))
+                                        .lineLimit(1)
+                                        .truncationMode(.tail)
+                                        .frame(width: labelWidth)
+                                }
                             }
+                            .buttonStyle(.plain)
+                            .help(app.name)
                         }
-                        .buttonStyle(.plain)
-                        .help(app.name)
+                    }
+                    .padding(.horizontal, 6)
+                    .padding(.vertical, 6)
+                    .frame(maxWidth: .infinity)
+                    // 内容不足一屏时把网格撑满可视高度，否则 ScrollView 下方的空白
+                    // 没有任何视图接管点击，表现为「点了没反应」的死区。
+                    .frame(minHeight: max(0, scrollGeo.size.height - 12), alignment: .top)
+                    .background {
+                        Color.clear
+                            .contentShape(Rectangle())
+                            .onTapGesture { appStore.closeCategoryBrowser() }
                     }
                 }
-                .padding(.horizontal, 6)
-                .padding(.vertical, 6)
-                .frame(maxWidth: .infinity)
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
