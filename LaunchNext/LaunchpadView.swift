@@ -136,6 +136,64 @@ private extension View {
     }
 }
 
+/// 顶栏空白区：窗口模式下拖动它移动窗口，单击仍然关闭启动台。
+/// 无边框窗口没有标题栏，这是唯一的拖动入口。
+private struct HeaderDragCatcher: NSViewRepresentable {
+    let isDraggable: Bool
+    let onTap: () -> Void
+
+    func makeNSView(context: Context) -> DragCatcherView {
+        let view = DragCatcherView()
+        apply(to: view)
+        return view
+    }
+
+    func updateNSView(_ nsView: DragCatcherView, context: Context) {
+        apply(to: nsView)
+    }
+
+    private func apply(to view: DragCatcherView) {
+        view.isDraggable = isDraggable
+        view.onTap = onTap
+    }
+
+    final class DragCatcherView: NSView {
+        var isDraggable = true
+        var onTap: (() -> Void)?
+
+        private var initialWindowOrigin: NSPoint = .zero
+        private var initialMouseLocation: NSPoint = .zero
+        private var didMove = false
+
+        override func mouseDown(with event: NSEvent) {
+            guard let window, isDraggable, window.isMovable else {
+                onTap?()
+                return
+            }
+            initialWindowOrigin = window.frame.origin
+            initialMouseLocation = NSEvent.mouseLocation
+            didMove = false
+        }
+
+        override func mouseDragged(with event: NSEvent) {
+            guard let window, isDraggable else { return }
+            let current = NSEvent.mouseLocation
+            let dx = current.x - initialMouseLocation.x
+            let dy = current.y - initialMouseLocation.y
+            // 2pt 以内视为手抖，仍然按单击处理。
+            if !didMove, abs(dx) < 2, abs(dy) < 2 { return }
+            didMove = true
+            window.setFrameOrigin(NSPoint(x: initialWindowOrigin.x + dx,
+                                          y: initialWindowOrigin.y + dy))
+        }
+
+        override func mouseUp(with event: NSEvent) {
+            if !didMove { onTap?() }
+            didMove = false
+        }
+    }
+}
+
 struct LaunchpadView: View {
     @ObservedObject var appStore: AppStore
     @ObservedObject private var searchEngine: LaunchpadSearchEngine
@@ -763,11 +821,11 @@ struct LaunchpadView: View {
                 ZStack {
                     // Search and toolbar controls remain above this catcher, so
                     // only otherwise-empty header space closes LaunchNext.
-                    Color.clear
-                        .contentShape(Rectangle())
-                        .onTapGesture {
-                            handleHeaderBackgroundTap()
-                        }
+                    // 用 AppKit 的 performDrag 而不是 onTapGesture：SwiftUI 的手势会吞掉
+                    // mouseDown，isMovableByWindowBackground 就没有机会启动拖动会话。
+                    HeaderDragCatcher(isDraggable: !appStore.isFullscreenMode) {
+                        handleHeaderBackgroundTap()
+                    }
 
                     GeometryReader { proxy in
                         // Track the total header height, including dynamic top padding and extra spacing.

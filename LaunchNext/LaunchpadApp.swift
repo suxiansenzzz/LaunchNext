@@ -1392,7 +1392,10 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSGestureR
         
         window = BorderlessWindow(contentRect: rect, styleMask: [.borderless, .fullSizeContentView], backing: .buffered, defer: false)
         window?.delegate = self
-        window?.isMovable = false
+        // 无边框窗口没有标题栏，窗口模式下只能靠「拖动背景」来移动；
+        // 全屏模式下面板贴满屏幕，不需要也不该被拖动。
+        window?.isMovable = !appStore.isFullscreenMode
+        window?.isMovableByWindowBackground = !appStore.isFullscreenMode
         window?.level = .floating
         window?.collectionBehavior = [.transient, .canJoinAllApplications, .fullScreenAuxiliary, .ignoresCycle]
         window?.isOpaque = false
@@ -1622,6 +1625,9 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSGestureR
     func updateWindowMode(isFullscreen: Bool) {
         guard let window = window else { return }
         let screen = getCurrentActiveScreen() ?? NSScreen.main!
+        // 窗口模式下允许拖背景移动（顶栏空白处也能拖），全屏时禁止。
+        window.isMovable = !isFullscreen
+        window.isMovableByWindowBackground = !isFullscreen
         updateMinimumWindowSize(window, for: screen)
         window.contentAspectRatio = isFullscreen ? NSSize(width: 0, height: 0) : NSSize(width: 4, height: 3)
         window.setFrame(isFullscreen ? screen.frame : calculateContentRect(for: screen), display: true)
