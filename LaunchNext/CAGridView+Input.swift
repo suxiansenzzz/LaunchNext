@@ -346,6 +346,7 @@ extension CAGridView {
             setPressedIndex(index)
             pressedClickCount = max(event.clickCount, 1)
             dragStartPoint = location
+            pageDragStartedOnEmptySlot = false
 
             // 启动长按计时器（用于开始拖拽）
             // 注意：必须添加到 .common 模式，否则在鼠标追踪期间不会触发
@@ -363,6 +364,8 @@ extension CAGridView {
             pageDragStartX = location.x
             pageDragStartOffset = scrollOffset
             dragStartPoint = location
+            // 空槽位与真正空白走同一条翻页路径，但松手时不能关闭启动台。
+            pageDragStartedOnEmptySlot = hitEmptySlot
         }
     }
 
@@ -459,10 +462,16 @@ extension CAGridView {
             // 如果没有实际拖动（只是点击），则关闭窗口
             if abs(totalDrag) < 5 {
                 navigateToPage(currentPage, animated: false)
-                onEmptyAreaClicked?()
+                // 空槽位是排版占位，点它以前什么都不做，现在也不该关掉启动台。
+                let startedOnEmptySlot = pageDragStartedOnEmptySlot
+                pageDragStartedOnEmptySlot = false
+                if !startedOnEmptySlot {
+                    onEmptyAreaClicked?()
+                }
                 return
             }
 
+            pageDragStartedOnEmptySlot = false
             navigateToPage(targetPage, animated: true)
             return
         }
@@ -1661,7 +1670,6 @@ extension CAGridView {
             cancelDragging()
         }
         hardSnapToCurrentPage()
-        logIfMismatch("endDragging")
     }
 
     func removeDraggingVisuals() {
@@ -1694,7 +1702,6 @@ extension CAGridView {
         dropTargetIndex = nil
         restoreBatchHiddenCompanionLayers()
         hardSnapToCurrentPage()
-        logIfMismatch("cancelDragging")
     }
 
     func draggingSession(_ session: NSDraggingSession, sourceOperationMaskFor context: NSDraggingContext) -> NSDragOperation {

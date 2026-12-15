@@ -211,6 +211,9 @@ final class CAGridView: NSView, CALayerDelegate, NSDraggingSource {
     var pageDragStartPage = 0
     var pageDragStartX: CGFloat = 0
     var pageDragStartOffset: CGFloat = 0
+    /// 这次翻页拖拽是否起于空槽位占位。空槽位只是排版占位，
+    /// 点它不能像点真正空白那样把启动台关掉。
+    var pageDragStartedOnEmptySlot = false
 
     // 事件监听器
     var scrollEventMonitor: Any?
@@ -228,7 +231,6 @@ final class CAGridView: NSView, CALayerDelegate, NSDraggingSource {
     // Legacy reference:
     // var wheelSnapTimer: Timer?
     // let wheelSnapDelay: TimeInterval = 0.15  // 停止滚动后多久触发 snap
-    let debugScrollMismatch = false
     var externalDragActive = false
     var externalAppDragSessionActive = false
     var hoveredIndex: Int?
@@ -243,18 +245,6 @@ final class CAGridView: NSView, CALayerDelegate, NSDraggingSource {
     let externalAppDragOutset: CGFloat = 18
     var dockDragSide: AppStore.DockDragSide = .bottom
     var externalAppDragTriggerDistance: CGFloat = CGFloat(AppStore.defaultDockDragTriggerDistance)
-
-    func logIfMismatch(_ tag: String, appPage: Int? = nil) {
-        guard debugScrollMismatch else { return }
-        guard bounds.width > 0 else { return }
-        let pageStride = bounds.width + pageSpacing
-        let expectedOffset = -CGFloat(currentPage) * pageStride
-        let transformOffset = pageContainerLayer.transform.m41
-        let offsetMismatch = abs(scrollOffset - expectedOffset) > 0.5
-        let transformMismatch = abs(transformOffset - scrollOffset) > 0.5
-        guard offsetMismatch || transformMismatch else { return }
-        _ = appPage
-    }
 
     // 实例追踪
     private static var instanceCounter = 0
@@ -762,7 +752,6 @@ final class CAGridView: NSView, CALayerDelegate, NSDraggingSource {
         if pageChanged {
             onPageChanged?(currentPage)
         }
-        logIfMismatch("navigateToPage")
     }
 
     /// Move toward a page that does not exist and back, so paging past the first

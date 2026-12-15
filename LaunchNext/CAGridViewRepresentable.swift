@@ -300,7 +300,6 @@ struct CAGridViewRepresentable: NSViewRepresentable {
         nsView.updateSelection(safeSelectedIndex, animated: true)
         nsView.updateExternalDragState(sourceIndex: externalDragSourceIndex,
                                        hoverIndex: externalDragHoverIndex)
-        nsView.logIfMismatch("updateNSView", appPage: appStore.currentPage)
     }
 
     func makeCoordinator() -> Coordinator {
