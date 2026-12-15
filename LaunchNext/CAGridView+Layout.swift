@@ -105,7 +105,6 @@ extension CAGridView {
         restoreMergePreviewAfterRebuild(previousCreationHighlight: previousCreationHighlight)
         animateFolderMergeNeighbors()
         startFolderDissolveIfReady()
-        logIfMismatch("rebuildLayers")
     }
 
     // Track if layout needs refresh after bounds become valid
@@ -295,6 +294,27 @@ extension CAGridView {
                     sub.contentsScale = backing
                     sub.rasterizationScale = backing
                 }
+                // 位图本身是按旧倍率生成的，只改 contentsScale 会让它被拉伸采样、持续发糊。
+                // 缓存已经清空，这里按新倍率重新取一次图。
+                guard let iconLayer = container.sublayers?.first(where: { $0.name == "icon" }),
+                      let path = iconLayer.value(forKey: "iconPath") as? String else { continue }
+                reloadIconLayer(iconLayer, path: path)
+            }
+        }
+    }
+
+    private func reloadIconLayer(_ layer: CALayer, path: String) {
+        DispatchQueue.global(qos: .userInitiated).async { [weak self, weak layer] in
+            guard let self, let layer else { return }
+            guard layer.value(forKey: "iconPath") as? String == path else { return }
+            let icon = IconStore.shared.icon(forPath: path)
+            guard let cgImage = self.loadIcon(for: path, icon: icon) else { return }
+            DispatchQueue.main.async {
+                guard layer.value(forKey: "iconPath") as? String == path else { return }
+                CATransaction.begin()
+                CATransaction.setDisableActions(true)
+                layer.contents = cgImage
+                CATransaction.commit()
             }
         }
     }
@@ -481,7 +501,6 @@ extension CAGridView {
         syncFolderGlass()
         CATransaction.commit()
 
-        logIfMismatch("updateLayout")
         // print("📐 [CAGrid] Layout: \(columns)x\(rows), iconSize=\(actualIconSize), cell=\(cellWidth)x\(cellHeight)")
     }
 
@@ -645,7 +664,6 @@ extension CAGridView {
         pageContainerLayer.transform = CATransform3DMakeTranslation(scrollOffset, 0, 0)
         syncFolderGlass()
         CATransaction.commit()
-        logIfMismatch("layout")
     }
 
 }

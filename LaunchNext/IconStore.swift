@@ -25,8 +25,23 @@ final class IconStore: @unchecked Sendable {
 
     private init() {
         cache.countLimit = 200
-        tintedCache.countLimit = 48
-        tintedCache.totalCostLimit = 16 * 1024 * 1024
+        // 一屏图标加相邻页就有上百个，容量太小会让翻页时反复重新解码合成。
+        tintedCache.countLimit = 256
+        tintedCache.totalCostLimit = 64 * 1024 * 1024
+    }
+
+    /// 着色缓存按「路径 + 位图来源 + 渲染倍率」区分。同一路径可能来自 NSWorkspace
+    /// 图标或 AppInfo 的解码图标，清晰度与像素尺寸不同，共用一个 key 会互相覆盖。
+    private func tintKey(_ path: String, source: String, scale: CGFloat) -> NSString {
+        "\(path)#\(source)@\(Int((scale * 100).rounded()))" as NSString
+    }
+
+    /// 取当前屏幕倍率。后台线程不碰 AppKit 的 UI 接口，退回 2x。
+    private func currentBackingScale() -> CGFloat {
+        if Thread.isMainThread {
+            return max(1, NSScreen.main?.backingScaleFactor ?? 2)
+        }
+        return 2
     }
 
     func icon(for app: AppInfo) -> NSImage {
@@ -37,18 +52,20 @@ final class IconStore: @unchecked Sendable {
     }
 
     func icon(forPath path: String) -> NSImage {
-        let key = path as NSString
         let spec = currentTint()
+        let scale = currentBackingScale()
         // 着色开启时只保留一份着色结果，避免主缓存与着色缓存重复持有位图。
         if spec.enabled {
-            if let tinted = tintedCache.object(forKey: key) {
+            let tintedKey = tintKey(path, source: "workspace", scale: scale)
+            if let tinted = tintedCache.object(forKey: tintedKey) {
                 return tinted
             }
             let base = NSWorkspace.shared.icon(forFile: path)
-            let icon = IconTintRenderer.tinted(base, color: spec.nsColor)
-            tintedCache.setObject(icon, forKey: key, cost: tintCost(icon))
+            let icon = IconTintRenderer.tinted(base, color: spec.nsColor, backingScale: scale)
+            tintedCache.setObject(icon, forKey: tintedKey, cost: tintCost(icon))
             return icon
         }
+        let key = path as NSString
         if let cached = cache.object(forKey: key) {
             return cached
         }
@@ -61,11 +78,12 @@ final class IconStore: @unchecked Sendable {
     func applyingTint(to icon: NSImage, path: String) -> NSImage {
         let spec = currentTint()
         guard spec.enabled else { return icon }
-        let key = path as NSString
+        let scale = currentBackingScale()
+        let key = tintKey(path, source: "app", scale: scale)
         if let cached = tintedCache.object(forKey: key) {
             return cached
         }
-        let tinted = IconTintRenderer.tinted(icon, color: spec.nsColor)
+        let tinted = IconTintRenderer.tinted(icon, color: spec.nsColor, backingScale: scale)
         tintedCache.setObject(tinted, forKey: key, cost: tintCost(tinted))
         return tinted
     }
@@ -102,11 +120,13 @@ final class IconStore: @unchecked Sendable {
         // full 模式下图标随 AppInfo 一起加载，这里没有可补的部分
         guard PerformanceMode.current != .full else { return }
         let spec = currentTint()
+        // 倍率必须在调用线程（通常是主线程）取，预热队列里读 NSScreen 会碰到 UI API。
+        let scale = currentBackingScale()
         let missing = paths.filter {
-            let key = $0 as NSString
-            return spec.enabled
-                ? tintedCache.object(forKey: key) == nil
-                : cache.object(forKey: key) == nil
+            if spec.enabled {
+                return tintedCache.object(forKey: tintKey($0, source: "workspace", scale: scale)) == nil
+            }
+            return cache.object(forKey: $0 as NSString) == nil
         }
         guard !missing.isEmpty else { return }
         prewarmQueue.async { [weak self] in
@@ -122,12 +142,12 @@ final class IconStore: @unchecked Sendable {
                         if spec.enabled {
                             // 着色配置在预热过程中变化时立即停止，避免把旧颜色写进新缓存。
                             guard self.currentTint() == spec else { break }
-                            let key = path as NSString
+                            let key = self.tintKey(path, source: "workspace", scale: scale)
                             if self.tintedCache.object(forKey: key) != nil { continue }
                             // 着色开启：把着色结果放进缓存，绘制时直接命中，
                             // 避免在 CA 主线程或 SwiftUI body 里同步解码 + 合成。
                             let base = NSWorkspace.shared.icon(forFile: path)
-                            let icon = IconTintRenderer.tinted(base, color: spec.nsColor)
+                            let icon = IconTintRenderer.tinted(base, color: spec.nsColor, backingScale: scale)
                             self.tintedCache.setObject(icon, forKey: key, cost: self.tintCost(icon))
                         } else {
                             // 只让图标服务预先解析 icns，不进应用缓存；
@@ -157,7 +177,7 @@ private enum IconTintRenderer {
     private static let sourcePixelLimit: CGFloat = 512
     private static let blendStrength: CGFloat = 0.42
 
-    static func tinted(_ icon: NSImage, color: NSColor) -> NSImage {
+    static func tinted(_ icon: NSImage, color: NSColor, backingScale: CGFloat = 2) -> NSImage {
         // 只取尺寸合适的位图表示：直接绘制 NSImage 会解码 1024/2048 的大图，
         // 在整页图标一起着色时会造成明显的内存峰值。
         guard let sourceRep = preferredRepresentation(for: icon) else { return icon }
@@ -175,12 +195,13 @@ private enum IconTintRenderer {
         canvas.shouldAntialias = true
         sourceRep.draw(in: rect)
         // 一次性合成：省掉中间蒙版位图与第二次整图重绘，避免两次插值叠加导致发糊。
+        // 必须用 sourceAtop：.color 会把整块矩形填色，图标圆角外的透明区会变成方形色块。
         color.withAlphaComponent(blendStrength).setFill()
-        rect.fill(using: .color)
+        rect.fill(using: .sourceAtop)
         NSGraphicsContext.restoreGraphicsState()
         // 声明为 Retina 表示（像素 = point × backing），下游绘制时按 1:1 命中像素，
         // 不再被缩到 128pt 再放大，这是上次着色调优后仍然模糊的原因。
-        let backing = max(1, NSScreen.main?.backingScaleFactor ?? 2)
+        let backing = max(1, backingScale)
         rep.size = NSSize(width: pixelSize.width / backing, height: pixelSize.height / backing)
         let output = NSImage(size: rep.size)
         output.addRepresentation(rep)
