@@ -4030,7 +4030,12 @@ final class AppStore: ObservableObject {
                 // Keep the default name so clearing an override during the scan
                 // can restore it. User-owned titles are read only on the main queue.
                 let metadata = self.appInfo(from: url, includeCustomTitle: false)
-                let app = AppInfo(name: metadata.name, icon: metadata.icon, url: URL(fileURLWithPath: path))
+                // 分类是扫描时解析出来的元数据，重建 AppInfo 时必须带上，
+                // 否则会退回默认的「其他」，分类栏退化成一个「其他」。
+                let app = AppInfo(name: metadata.name,
+                                  icon: metadata.icon,
+                                  url: URL(fileURLWithPath: path),
+                                  category: metadata.category)
                 found.append((app, url.path))
             }
 
@@ -4048,7 +4053,10 @@ final class AppStore: ObservableObject {
                 let titledApps = found.map { entry -> AppInfo in
                     let name = AppInfo.normalizedCustomTitle(self.customTitles[entry.app.url.path])
                         ?? entry.app.name
-                    let app = AppInfo(name: name, icon: entry.app.icon, url: entry.app.url)
+                    let app = AppInfo(name: name,
+                                      icon: entry.app.icon,
+                                      url: entry.app.url,
+                                      category: entry.app.category)
                     snapshot.index.displayNames[entry.targetPath] = name
                     return app
                 }
@@ -4134,7 +4142,10 @@ final class AppStore: ObservableObject {
             guard isApplicationPathUnavailable(app.url.path) else { return nil }
             // Keep offline entries in place without retaining their eager icons in Next.
             if engineChanged && PerformanceMode.current == .lean {
-                return AppInfo(name: app.name, icon: AppInfo.transparentPlaceholderIcon, url: app.url)
+                return AppInfo(name: app.name,
+                               icon: AppInfo.transparentPlaceholderIcon,
+                               url: app.url,
+                               category: app.category)
             }
             return app
         }
