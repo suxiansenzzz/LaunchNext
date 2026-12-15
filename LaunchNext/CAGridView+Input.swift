@@ -420,7 +420,7 @@ extension CAGridView {
             let dragDelta = CGPoint(x: location.x - dragCurrentPoint.x,
                                     y: location.y - dragCurrentPoint.y)
             // 废纸篓热区优先：否则底部区域会被判定为「拖到 Dock」，永远命中不了热区
-            if trashDropZoneLayer != nil, isPointInTrashDropZone(location) {
+            if isTrashDropEnabled, isPointInTrashDropZone(location) {
                 updateDragging(at: location)
                 return
             }
@@ -1174,10 +1174,13 @@ extension CAGridView {
     func isPointInFolderDropZone(_ point: CGPoint, targetIndex: Int) -> Bool {
         guard let center = iconCenter(for: targetIndex) else { return false }
         let size = iconSize * folderDropZoneScale
+        // 图标正下方是 label：全屏模式图标更小，指针常常落在文字上，
+        // 只按正方形图标判定会让「停在图标上」退化成插入预览，松手也不建夹。
+        let labelExtent = showLabels ? (labelFontSize + 8) + 6 : 0
         let rect = CGRect(x: center.x - size / 2,
-                          y: center.y - size / 2,
+                          y: center.y - size / 2 - labelExtent,
                           width: size,
-                          height: size)
+                          height: size + labelExtent)
         return rect.contains(point)
     }
 
@@ -1542,7 +1545,7 @@ extension CAGridView {
         }
 
         let revisionBeforeDrop = itemsRevision
-        let displayedDrop = dragDropPreview
+        let rawDrop = dragDropPreview
         dragDropPreview = .none
         pendingDropPreview = nil
         hoverUpdateTimer?.invalidate()
@@ -1551,13 +1554,28 @@ extension CAGridView {
         // Save current hover position before clearing
         let savedHoverIndex = currentHoverIndex
 
+        // Calculate target position
+        let targetPosition = gridPositionAt(point)
+
+        // 全屏模式下网格几何（contentInsets/行高）与窗口模式不同，拖拽期间可能始终没进入
+        // merge 预览，松手就静默失败。落点复核一次：只有指针确实停在另一个 app/folder
+        // 图标的建夹热区里才按建夹处理，避免把正常的「插到旁边」误判成建夹。
+        let displayedDrop: GridDropPreview = {
+            if case .merge = rawDrop { return rawDrop }
+            guard !isBatchDragging, case .app = dragItem,
+                  let index = targetPosition, index != dragIndex,
+                  items.indices.contains(index),
+                  isPointInFolderDropZone(point, targetIndex: index) else { return rawDrop }
+            switch items[index] {
+            case .app, .folder: return .merge(targetID: items[index].id)
+            case .missingApp, .empty: return rawDrop
+            }
+        }()
+
         // Keep a creation backplate until the model replaces it with the folder.
         let isMerge: Bool = { if case .merge = displayedDrop { return true }; return false }()
         clearDropTargetHighlight(preservingCreation: isMerge)
         cancelEdgeDragTimer()
-
-        // Calculate target position
-        let targetPosition = gridPositionAt(point)
 
         // Track if we're doing a reorder (so we don't reset positions unnecessarily)
         var didReorder = false
