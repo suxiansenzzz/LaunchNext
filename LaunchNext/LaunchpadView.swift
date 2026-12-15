@@ -251,7 +251,8 @@ struct LaunchpadView: View {
         searchEngine.cachedFilter(items: appStore.items,
                                   searchOnlyItems: appStore.hiddenSearchItems,
                                   query: appStore.searchQuery,
-                                  fuzzyEnabled: appStore.fuzzySearchEnabled)
+                                  fuzzyEnabled: appStore.fuzzySearchEnabled,
+                                  contentRevision: appStore.gridRefreshTrigger)
     }
     
     var pages: [[LaunchpadItem]] {

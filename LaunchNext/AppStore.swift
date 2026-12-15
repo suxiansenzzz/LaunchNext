@@ -6183,6 +6183,8 @@ final class AppStore: ObservableObject {
         var grouped: [AppCategory: [AppInfo]] = [:]
         var seen = Set<String>()
         for app in apps {
+            // 分类面板跟网格保持同一口径：已隐藏的应用不该在分类里冒出来。
+            guard !hiddenAppPaths.contains(app.url.path) else { continue }
             guard seen.insert(app.url.path).inserted else { continue }
             grouped[app.category, default: []].append(app)
         }

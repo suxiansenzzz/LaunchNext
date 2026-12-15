@@ -87,6 +87,9 @@ final class LaunchpadSearchEngine: ObservableObject {
         let items: [LaunchpadItem]
         let searchOnlyItems: [LaunchpadItem]
         let indexRevision: UInt
+        /// LaunchpadItem 的相等性只比 id，感知不到文件夹内容变化与重命名，
+        /// 用外部的内容版本号把这类变化带进 key，避免拿到过期结果。
+        let contentRevision: UUID
     }
 
     private let filterCacheLock = NSLock()
@@ -96,15 +99,18 @@ final class LaunchpadSearchEngine: ObservableObject {
     /// 视图一次求值会多次访问 filteredItems。同一份输入只完整计算一次，
     /// 避免同一次刷新里重复执行模糊打分与排序。
     /// indexRevision 参与 key，这样后台拼音转写完成后结果会自然失效。
+    /// contentRevision 由调用方传入（网格刷新版本），覆盖文件夹内容与名称的变化。
     func cachedFilter(items: [LaunchpadItem],
                       searchOnlyItems: [LaunchpadItem] = [],
                       query: String,
-                      fuzzyEnabled: Bool) -> [LaunchpadItem] {
+                      fuzzyEnabled: Bool,
+                      contentRevision: UUID) -> [LaunchpadItem] {
         let key = FilterCacheKey(query: query,
                                  fuzzyEnabled: fuzzyEnabled,
                                  items: items,
                                  searchOnlyItems: searchOnlyItems,
-                                 indexRevision: indexRevision)
+                                 indexRevision: indexRevision,
+                                 contentRevision: contentRevision)
 
         filterCacheLock.lock()
         if let cachedKey = filterCacheKey, cachedKey == key {
