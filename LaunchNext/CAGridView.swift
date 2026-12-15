@@ -133,7 +133,6 @@ final class CAGridView: NSView, CALayerDelegate, NSDraggingSource {
     var onMoveToFolder: ((AppInfo, FolderInfo) -> Void)?    // 移动到已有文件夹
     var onReorderItems: ((Int, Int) -> Void)?               // 重新排序 (fromIndex, toIndex)
     var onReorderAppBatch: (([String], Int) -> Void)?       // 批量重排（按路径顺序）
-    var onRequestNewPage: (() -> Void)?                     // 请求创建新页面
     var onTrashDrop: ((AppInfo) -> Void)?                   // 拖到废纸篓热区后松手
     var trashDropTitle: String = "Move to Trash"
     var contextMenuConfiguration = AppContextMenuConfiguration()

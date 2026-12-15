@@ -1360,8 +1360,8 @@ extension CAGridView {
         if leftEdge && currentPage > 0 {
             // 左边缘 - 翻到上一页
             startEdgeDragTimer(direction: -1)
-        } else if rightEdge {
-            // 右边缘 - 翻到下一页（可能创建新页）
+        } else if rightEdge, currentPage + 1 < pageCount {
+            // 右边缘 - 翻到下一页（只翻已经存在的页）
             startEdgeDragTimer(direction: 1)
         } else {
             // 离开边缘区域 - 取消计时器
@@ -1377,12 +1377,8 @@ extension CAGridView {
             guard let self = self else { return }
             let targetPage = self.currentPage + direction
 
-            // 检查是否需要创建新页面
-            if direction > 0 && targetPage >= self.pageCount {
-                // 通知创建新页面
-                self.onRequestNewPage?()
-            }
-
+            // 悬停翻页不再创建新页：拖拽不会改变图标总数，悬停出来的空页既不会被填满，
+            // 又会被 saveAllOrder 持久化成整页空槽（重启后仍在）。
             self.navigateToPage(targetPage, animated: true)
             self.edgeDragTimer = nil
 

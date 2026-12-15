@@ -3734,19 +3734,8 @@ extension LaunchpadView {
             pageFlipManager.recordFlip()
             return true
         } else if iconCenter.x >= containerSize.width - edgeMargin {
-            // 检查是否需要创建新页面
-            let nextPage = appStore.currentPage + 1
-            let itemsPerPage = config.itemsPerPage
-            let nextPageStart = nextPage * itemsPerPage
-            
-            // 如果拖拽到新页面，确保有足够的空间
-            if nextPageStart >= currentItems.count {
-                let neededItems = nextPageStart + itemsPerPage - currentItems.count
-                for _ in 0..<neededItems {
-                    appStore.items.append(.empty(UUID().uuidString))
-                }
-            }
-            
+            // 悬停翻页只翻已存在的页：拖拽不会改变图标总数，
+            // 这里再追加整页空槽只会被持久化成空白页（重启后仍在）。
             navigateToNextPage(bouncingAtEdge: false)
             pageFlipManager.recordFlip()
             return true

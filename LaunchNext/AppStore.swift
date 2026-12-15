@@ -4807,6 +4807,9 @@ final class AppStore: ObservableObject {
     }
 
     func createFolder(with apps: [AppInfo], name: String = "Untitled", insertAt insertIndex: Int?) -> FolderInfo {
+        // 同 addAppToFolder：非自定义排序下 items.didSet 会立即重排，
+        // 槽位写入与落点都会被覆盖，所以先切回自定义顺序。
+        switchToManualOrderForEditing()
         let folder = FolderInfo(name: name, apps: apps)
         folders.append(folder)
 
@@ -4833,10 +4836,22 @@ final class AppStore: ObservableObject {
         for (idx, _) in placeholders {
             newItems[idx] = .empty(UUID().uuidString)
         }
-        // 选择放置文件夹的位置：优先 insertIndex，否则用最小索引；夹紧范围并用替换而非插入
-        let baseIndex = placeholders.map { $0.0 }.min() ?? min(newItems.count - 1, max(0, insertIndex ?? (newItems.count - 1)))
-        let desiredIndex = insertIndex ?? baseIndex
-        let safeIndex = min(max(0, desiredIndex), max(0, newItems.count - 1))
+        // 选择放置文件夹的位置：优先用目标应用真正占用的槽位。
+        // 网格传进来的 insertIndex 是「可视下标」，拖拽期间悬停翻页新增的空页、
+        // 隐藏项过滤都会让两套下标错开；跨页的错位下标会把文件夹写到数组尾部
+        // （显示为最后一页），同时把 A/B 原地留成空槽，看起来就是图标凭空消失。
+        let targetSlot = placeholders.first { $0.1 == apps.last }?.0
+            ?? placeholders.map { $0.0 }.min()
+        let slotIndex: Int
+        if let insertIndex, let targetSlot, insertIndex / itemsPerPage == targetSlot / itemsPerPage {
+            // 同一页内尊重调用方给的位置（CLI 的 destinationIndex）
+            slotIndex = insertIndex
+        } else if let targetSlot {
+            slotIndex = targetSlot
+        } else {
+            slotIndex = insertIndex ?? (newItems.count - 1)
+        }
+        let safeIndex = min(max(0, slotIndex), max(0, newItems.count - 1))
         if newItems.isEmpty {
             newItems = [.folder(folder)]
         } else {

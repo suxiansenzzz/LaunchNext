@@ -168,18 +168,6 @@ struct CAGridViewRepresentable: NSViewRepresentable {
             }
         }
 
-        // 请求创建新页面（拖拽到右边缘时）
-        view.onRequestNewPage = {
-            DispatchQueue.main.async {
-                let itemsPerPage = appStore.gridColumnsPerPage * appStore.gridRowsPerPage
-                let currentPageCount = (appStore.items.count + itemsPerPage - 1) / itemsPerPage
-                let neededItems = (currentPageCount + 1) * itemsPerPage - appStore.items.count
-                for _ in 0..<neededItems {
-                    appStore.items.append(.empty(UUID().uuidString))
-                }
-            }
-        }
-
         return backdrop
     }
 
