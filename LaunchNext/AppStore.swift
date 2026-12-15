@@ -774,6 +774,8 @@ final class AppStore: ObservableObject {
     private var appInstallDates: [String: Date] = [:]
     @Published var items: [LaunchpadItem] = [] {
         didSet {
+            // 文件夹成员进/出都会改变 items，分类计数要跟着失效。
+            categoryIndexCache = nil
             if !isNormalizingItemOrder, sortMode != .manual {
                 let normalized = sortedItems(items, mode: sortMode)
                 if normalized.map(\.id) != items.map(\.id) {
@@ -6220,6 +6222,15 @@ final class AppStore: ObservableObject {
             guard !hiddenAppPaths.contains(app.url.path) else { continue }
             guard seen.insert(app.url.path).inserted else { continue }
             grouped[app.category, default: []].append(app)
+        }
+        // 收进文件夹的应用仍然属于它的分类，否则建一个文件夹「全部」就会掉数。
+        for item in items {
+            guard case .folder(let folder) = item else { continue }
+            for app in folder.apps {
+                guard !hiddenAppPaths.contains(app.url.path) else { continue }
+                guard seen.insert(app.url.path).inserted else { continue }
+                grouped[app.category, default: []].append(app)
+            }
         }
         for key in Array(grouped.keys) {
             guard let list = grouped[key] else { continue }
