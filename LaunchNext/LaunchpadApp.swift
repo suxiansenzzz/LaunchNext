@@ -20,7 +20,19 @@ class BorderlessWindow: NSWindow {
 @main
 struct LaunchpadApp: App {
     @NSApplicationDelegateAdaptor(AppDelegate.self) var appDelegate
-    var body: some Scene { Settings {} }
+    var body: some Scene {
+        // 空的 Settings 商店原本会让 ⌘, 弹出一个全白窗口；改用命令接管，
+        // 直接打开启动台内的设置面板。
+        Settings { EmptyView() }
+            .commands {
+                CommandGroup(replacing: .appSettings) {
+                    Button("设置…") {
+                        appDelegate.openSettings()
+                    }
+                    .keyboardShortcut(",", modifiers: .command)
+                }
+            }
+    }
 }
 
 class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSGestureRecognizerDelegate {
@@ -1543,8 +1555,14 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSGestureR
 
     func presentLaunchError(_ error: Error, for url: URL) { }
     
-    func showWindow() {
-        pendingShow = true
+    /// ⌘, 与菜单「设置…」的入口：直接打开启动台内嵌的设置面板，
+    /// 避免 SwiftUI 的空 Settings 场景弹出一个白窗。
+    func openSettings() {
+        appStore.isSetting = true
+        showWindow()
+    }
+
+    func showWindow() {        pendingShow = true
         pendingHide = false
         startPendingWindowTransition()
     }
