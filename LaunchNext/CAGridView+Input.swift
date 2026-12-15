@@ -857,10 +857,14 @@ extension CAGridView {
         // Cancel previous timer
         hoverUpdateTimer?.invalidate()
         
-        // Schedule delayed update to prevent jittering during fast movement
-        hoverUpdateTimer = Timer.scheduledTimer(withTimeInterval: hoverUpdateDelay, repeats: false) { [weak self] _ in
+        // Schedule delayed update to prevent jittering during fast movement.
+        // 拖拽期间事件循环处于 event tracking mode，必须加入 .common 才会触发，
+        // 否则重排要等到松手才生效。
+        let timer = Timer(timeInterval: hoverUpdateDelay, repeats: false) { [weak self] _ in
             self?.applyIconPositionUpdate()
         }
+        RunLoop.main.add(timer, forMode: .common)
+        hoverUpdateTimer = timer
     }
     
     func applyIconPositionUpdate() {

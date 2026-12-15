@@ -8,7 +8,8 @@ final class BackgroundLabelContrast: Sendable {
         let opacity: Float
         let radius: CGFloat
         let offset: CGFloat
-        static let none = Shadow(opacity: 0, radius: 0, offset: 0)
+        // 默认参数在非隔离上下文求值，这里必须显式 nonisolated。
+        nonisolated static let none = Shadow(opacity: 0, radius: 0, offset: 0)
     }
 
     struct Style: Equatable, Sendable {
@@ -46,17 +47,18 @@ final class BackgroundLabelContrast: Sendable {
         return value
     }
 
-    private static let side = 64
+    nonisolated private static let side = 64
     // Prefer white on mixed wallpapers. Black is reserved for a broad, clearly
     // light background, rather than a mean lifted by a few bright highlights.
     private static let brightLuminanceThreshold = 0.45
     private static let minimumBrightFraction = 2.0 / 3.0
 
-    private init(pixels: [UInt8]) {
+    nonisolated private init(pixels: [UInt8]) {
         self.pixels = pixels
     }
 
-    static func make(image: CGImage) -> BackgroundLabelContrast? {
+    // 纯 CoreGraphics 绘制，可在后台队列调用（预采样时跑在 detached task 里）。
+    nonisolated static func make(image: CGImage) -> BackgroundLabelContrast? {
         var pixels = [UInt8](repeating: 0, count: side * side * 4)
         let rendered = pixels.withUnsafeMutableBytes { bytes -> Bool in
             guard let space = CGColorSpace(name: CGColorSpace.sRGB),

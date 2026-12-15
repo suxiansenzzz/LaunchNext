@@ -427,7 +427,9 @@ final class CAFolderPresentationHost: NSView {
         guard phase == .preparing, window != nil, panelRect.width > 0, panelRect.height > 0,
               let grid = state?.grid, grid.window === window, grid.bounds.width > 0, grid.bounds.height > 0,
               grid.isPresentationLayoutReady,
-              let hosting, let glass else { return }
+              let hosting, let glass else {
+            return
+        }
         let iconsReady = grid.prepareFolderPresentation(from: source)
         guard iconsReady || allowUnreadyIcons else { return }
         let animated = motionEnabled && source != nil

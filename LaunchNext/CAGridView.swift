@@ -253,8 +253,7 @@ final class CAGridView: NSView, CALayerDelegate, NSDraggingSource {
         let offsetMismatch = abs(scrollOffset - expectedOffset) > 0.5
         let transformMismatch = abs(transformOffset - scrollOffset) > 0.5
         guard offsetMismatch || transformMismatch else { return }
-        let appInfo = appPage.map { ", appPage=\($0)" } ?? ""
-        // print("⚠️ [CAGrid #\(instanceId)] \(tag) mismatch: currentPage=\(currentPage)\(appInfo), scroll=\(scrollOffset), expected=\(expectedOffset), transform=\(transformOffset), boundsW=\(bounds.width), pageSpacing=\(pageSpacing)")
+        _ = appPage
     }
 
     // 实例追踪
@@ -380,11 +379,9 @@ final class CAGridView: NSView, CALayerDelegate, NSDraggingSource {
     @objc func launchpadWindowDidShow(_ notification: Notification) {
         isWindowDismissing = false
         // 只有有窗口的实例才响应
-        guard let window = window else {
-            // print("⚠️ [CAGrid #\(instanceId)] Launchpad window shown - but no window, ignoring")
+        guard window != nil else {
             return
         }
-        // print("🚀 [CAGrid #\(instanceId)] Launchpad window shown, hasMonitor=\(scrollEventMonitor != nil)")
 
         syncFolderGlass()
 
@@ -399,7 +396,7 @@ final class CAGridView: NSView, CALayerDelegate, NSDraggingSource {
 
         // 延迟再次确认（防止其他组件抢占）
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) { [weak self] in
-            guard let self = self, let win = self.window else { return }
+            guard let self, self.window != nil else { return }
             // print("🔄 [CAGrid #\(self.instanceId)] Delayed check, isFirstResponder=\(win.firstResponder === self), hasMonitor=\(self.scrollEventMonitor != nil)")
             self.makeFirstResponderIfAvailable()
             // 确保滚轮监听器存在
@@ -435,8 +432,7 @@ final class CAGridView: NSView, CALayerDelegate, NSDraggingSource {
     @objc func appDidBecomeActive(_ notification: Notification) {
         // 应用激活时检查是否需要安装滚轮监听器
         // print("🔔 [CAGrid #\(instanceId)] App became active notification received, window=\(window != nil), isVisible=\(window?.isVisible ?? false)")
-        guard let window = window else {
-            // print("🔔 [CAGrid #\(instanceId)] App became active - no window")
+        guard window != nil else {
             return
         }
 
@@ -448,7 +444,7 @@ final class CAGridView: NSView, CALayerDelegate, NSDraggingSource {
 
         // 延迟再次检查，确保滚轮监听器存在
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.2) { [weak self] in
-            guard let self = self, let win = self.window else { return }
+            guard let self, self.window != nil else { return }
             // print("🔔 [CAGrid #\(self.instanceId)] Delayed check: isVisible=\(win.isVisible), scrollMonitor=\(self.scrollEventMonitor != nil)")
             if self.scrollEventMonitor == nil {
                 // print("🔄 [CAGrid #\(self.instanceId)] App became active (delayed), reinstalling scroll monitor")
@@ -467,8 +463,6 @@ final class CAGridView: NSView, CALayerDelegate, NSDraggingSource {
             // print("⚠️ [CAGrid #\(instanceId)] setupScrollEventMonitor: no window, skipping")
             return
         }
-
-        let myInstanceId = self.instanceId
 
         scrollEventMonitor = NSEvent.addLocalMonitorForEvents(matching: .scrollWheel) { [weak self] event in
             guard let self = self else { return event }
@@ -941,8 +935,7 @@ final class CAGridView: NSView, CALayerDelegate, NSDraggingSource {
 
     /// 确保滚轮事件监听器已安装（供外部调用）
     func ensureScrollMonitorInstalled() {
-        guard let window = window else {
-            // print("⚠️ [CAGrid #\(instanceId)] ensureScrollMonitorInstalled: no window")
+        guard window != nil else {
             return
         }
 

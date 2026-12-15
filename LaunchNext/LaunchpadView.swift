@@ -48,6 +48,11 @@ private final class LegacyItemDragSession {
         if let eventMonitor { NSEvent.removeMonitor(eventMonitor) }
         eventMonitor = nil
     }
+
+    deinit {
+        // 兜底：异常路径下若没有显式调用 stopMonitoring，也保证事件监控被移除
+        stopMonitoring()
+    }
 }
 
 private final class FPSMonitor {
@@ -2363,14 +2368,15 @@ private struct FirstLaunchOnboardingPanel: View {
 extension LaunchpadView {
     private func startFPSMonitoring() {
         stopFPSMonitoring()
-        if let monitor = FPSMonitor { fps, frameDelta in
+        let monitor = FPSMonitor { fps, frameDelta in
             let clamped = max(0, min(fps, 240))
             DispatchQueue.main.async {
                 let smoothed = fpsValue * 0.8 + clamped * 0.2
                 fpsValue = smoothed
                 frameTimeMilliseconds = frameDelta * 1000
             }
-        } {
+        }
+        if let monitor {
             fpsMonitor = monitor
         }
     }

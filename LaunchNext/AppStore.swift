@@ -630,6 +630,9 @@ final class AppStore: ObservableObject {
     })
 
     struct HotKeyConfiguration: Equatable {
+        /// 默认全局快捷键：⌘Space（49 是空格键的 keyCode）
+        static let defaultShortcut = HotKeyConfiguration(keyCode: 49, modifierFlags: .command)
+
         let keyCode: UInt16
         let modifiersRawValue: NSEvent.ModifierFlags.RawValue
 
@@ -3651,8 +3654,13 @@ final class AppStore: ObservableObject {
     }
 
     private static func loadHotKeyConfiguration() -> HotKeyConfiguration? {
-        guard let dict = UserDefaults.standard.dictionary(forKey: globalHotKeyKey) else { return nil }
-        return HotKeyConfiguration(dictionary: dict)
+        // 用户主动清除过快捷键，就不再套用默认值
+        if UserDefaults.standard.bool(forKey: globalHotKeyDisabledKey) { return nil }
+        if let dict = UserDefaults.standard.dictionary(forKey: globalHotKeyKey),
+           let config = HotKeyConfiguration(dictionary: dict) {
+            return config
+        }
+        return HotKeyConfiguration.defaultShortcut
     }
 
     // private static func loadAIOverlayHotKeyConfiguration() -> HotKeyConfiguration? {
@@ -3688,8 +3696,10 @@ final class AppStore: ObservableObject {
         let defaults = UserDefaults.standard
         if let config = globalHotKey {
             defaults.set(config.dictionaryRepresentation, forKey: Self.globalHotKeyKey)
+            defaults.set(false, forKey: Self.globalHotKeyDisabledKey)
         } else {
             defaults.removeObject(forKey: Self.globalHotKeyKey)
+            defaults.set(true, forKey: Self.globalHotKeyDisabledKey)
         }
     }
 
