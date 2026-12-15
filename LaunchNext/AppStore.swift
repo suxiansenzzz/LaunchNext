@@ -781,7 +781,35 @@ final class AppStore: ObservableObject {
                 }
             }
             refreshSearchIndex()
+            scheduleIconPrewarm()
         }
+    }
+
+    private var iconPrewarmWorkItem: DispatchWorkItem?
+
+    /// 列表变化后延迟预热尚未缓存的图标：扫描期间 items 可能连续更新，
+    /// 用防抖只处理最后一次，避免重复取图。
+    private func scheduleIconPrewarm() {
+        // 扫描可能在其他队列上更新 items，这里统一回到主线程再操作防抖状态
+        guard Thread.isMainThread else {
+            DispatchQueue.main.async { [weak self] in
+                self?.scheduleIconPrewarm()
+            }
+            return
+        }
+        iconPrewarmWorkItem?.cancel()
+        // 常驻应用优先控制内存占用：只补首屏会用到的那一批，
+        // 其余图标在真正翻页时按需加载，填满缓存后再由 NSCache 自行淘汰。
+        let paths = Array(items.lazy.compactMap { item -> String? in
+            guard case .app(let app) = item else { return nil }
+            return app.url.path
+        }.prefix(40))
+        guard !paths.isEmpty else { return }
+        let workItem = DispatchWorkItem {
+            IconStore.shared.prewarm(paths: paths)
+        }
+        iconPrewarmWorkItem = workItem
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.5, execute: workItem)
     }
     @Published private(set) var missingPlaceholders: [String: MissingAppPlaceholder] = [:]
     @Published private(set) var hiddenAppPaths: Set<String> = AppStore.loadHiddenApps()
@@ -4283,6 +4311,8 @@ final class AppStore: ObservableObject {
         var newItems: [LaunchpadItem] = []
         let appsInFolders = Set(self.folders.flatMap { $0.apps })
         let refreshedAppsByPath = Dictionary(uniqueKeysWithValues: self.apps.map { ($0.url.path, $0) })
+        // 预先算出现有 app 的标准化路径，避免在下面的循环里对每一对条目重复做路径归一化
+        let existingStandardizedPaths = Set(self.apps.map { standardizedFilePath($0.url.path) })
 
         // 第一步：处理现有项目，保持顺序
         for (_, item) in currentOrder.enumerated() {
@@ -4305,7 +4335,7 @@ final class AppStore: ObservableObject {
             case .app(let app):
                 let standardizedPath = standardizedFilePath(app.url.path)
                 // 检查应用是否仍然存在
-                if self.apps.contains(where: { standardizedFilePath($0.url.path) == standardizedPath }) {
+                if existingStandardizedPaths.contains(standardizedPath) {
                     if !appsInFolders.contains(app) {
                         // 应用仍然存在且不在文件夹中，更新为最新信息
                         let updatedApp = refreshedAppsByPath[app.url.path] ?? app
@@ -4685,7 +4715,20 @@ final class AppStore: ObservableObject {
                 || (flags & FSEventStreamEventFlags(kFSEventStreamEventFlagEventIdsWrapped)) != 0
                 || (flags & FSEventStreamEventFlags(kFSEventStreamEventFlagRootChanged)) != 0
 
-            if created || removed || renamed || modified || mustRescan {
+            // .app 包内部文件的写入（缓存、日志、自动更新解压）不会改变启动台显示内容。
+            // 之前任何 modified 事件都会触发一次全量重扫，这是周期性 CPU 尖峰的来源。
+            let path = paths[i]
+            let isAppBundle = path.hasSuffix(".app")
+
+            if mustRescan {
+                shouldReconcile = true
+                break
+            }
+            if (created || removed || renamed) && isAppBundle {
+                shouldReconcile = true
+                break
+            }
+            if modified && (isAppBundle || path.hasSuffix("/Info.plist")) {
                 shouldReconcile = true
                 break
             }

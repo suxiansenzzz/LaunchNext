@@ -48,6 +48,8 @@ final class CAGridView: NSView, CALayerDelegate, NSDraggingSource {
     }
     var columnSpacing: CGFloat = 24 { didSet { updateLayout() } }
     var rowSpacing: CGFloat = 36 { didSet { updateLayout() } }
+    /// 图标位图的渲染倍率，始终跟随窗口所在屏幕，供后台线程生成位图时使用。
+    var iconRenderScale: CGFloat = 2
     var labelFontSize: CGFloat = 12 { didSet { rebuildLayers() } }  // 默认 12pt，比原来大一点
     var labelFontWeight: NSFont.Weight = .medium { didSet { updateLabelFonts() } }
     var showLabels: Bool = true { didSet { updateLabelVisibility() } }
@@ -92,6 +94,8 @@ final class CAGridView: NSView, CALayerDelegate, NSDraggingSource {
     var animationDuration: Double = 0.3
     var scrollAnimationStartTime: CFTimeInterval = 0
     var scrollAnimationStartOffset: CGFloat = 0
+    /// 上一次翻页采样时间。指数收敛按真实 dt 求解，避免 120Hz 屏上速度快一倍。
+    var scrollAnimationLastTick: CFTimeInterval = 0
     var hoverMagnificationEnabled: Bool = false {
         didSet {
             if !hoverMagnificationEnabled {
@@ -112,7 +116,6 @@ final class CAGridView: NSView, CALayerDelegate, NSDraggingSource {
     var lastFrameTime: CFAbsoluteTime = 0
     var frameCount: Int = 0
     var currentFPS: Double = 120
-    var frameTimes: [Double] = []
 
     // 图标缓存
     var iconCache: [String: CGImage] = [:]
@@ -516,10 +519,12 @@ final class CAGridView: NSView, CALayerDelegate, NSDraggingSource {
     }
 
     @objc func displayLinkFired(_ link: CADisplayLink) {
-        updateFolderDissolve(at: CACurrentMediaTime())
-        let creationUpdated = updateFolderCreationHighlight(at: CACurrentMediaTime())
-        updateDragLanding(at: CACurrentMediaTime())
-        let glassAnimating = usesLiquidGlassFolders && CACurrentMediaTime() < folderGlassAnimationDeadline
+        // 一次取时间戳复用，避免每帧多次调用 CACurrentMediaTime。
+        let tick = CACurrentMediaTime()
+        updateFolderDissolve(at: tick)
+        let creationUpdated = updateFolderCreationHighlight(at: tick)
+        updateDragLanding(at: tick)
+        let glassAnimating = usesLiquidGlassFolders && tick < folderGlassAnimationDeadline
         let updatesScroll = isScrollAnimating
         defer {
             if glassAnimating && !updatesScroll && !creationUpdated {
@@ -536,19 +541,14 @@ final class CAGridView: NSView, CALayerDelegate, NSDraggingSource {
             return
         }
 
-        // 计算实时帧率（仅在动画时）
-        let now = CFAbsoluteTimeGetCurrent()
+        // 计算实时帧率（仅在动画时）：指数移动平均，常数时间，不再每帧遍历数组
         if lastFrameTime > 0 {
-            let delta = now - lastFrameTime
-            let instantFPS = 1.0 / delta
-            // 使用滑动窗口平均，减少数组操作
-            if frameTimes.count >= 30 {
-                frameTimes.removeFirst()
+            let delta = tick - lastFrameTime
+            if delta > 0 {
+                currentFPS += (1.0 / delta - currentFPS) * 0.1
             }
-            frameTimes.append(instantFPS)
-            currentFPS = frameTimes.reduce(0, +) / Double(frameTimes.count)
         }
-        lastFrameTime = now
+        lastFrameTime = tick
 
         frameCount += 1
         // 每 60 帧输出一次（约 0.5 秒）
@@ -570,10 +570,13 @@ final class CAGridView: NSView, CALayerDelegate, NSDraggingSource {
             scrollOffset = targetScrollOffset
             scrollVelocity = 0
             isScrollAnimating = false
+            scrollAnimationLastTick = 0
             layoutRevealPageMotion = nil
             edgeBounceMotion = nil
         } else if let motion = layoutRevealPageMotion {
-            let progress = min(1, max(0, (CACurrentMediaTime() - motion.startedAt) / motion.duration))
+            let now = CACurrentMediaTime()
+            scrollAnimationLastTick = now
+            let progress = min(1, max(0, (now - motion.startedAt) / motion.duration))
             let fraction = CGFloat(progress * progress * (3 - 2 * progress))
             scrollOffset = motion.from + (motion.to - motion.from) * fraction
             if progress >= 1 {
@@ -598,12 +601,19 @@ final class CAGridView: NSView, CALayerDelegate, NSDraggingSource {
                 edgeBounceMotion = nil
             }
         } else {
+            let now = CACurrentMediaTime()
+            let previous = scrollAnimationLastTick
+            scrollAnimationLastTick = now
+            // 首帧按 120Hz 一帧估算；暂停后钳制 dt，避免一帧跳过整页。
+            let dt: CGFloat = previous > 0
+                ? CGFloat(min(0.05, max(0.001, now - previous)))
+                : 1.0 / 120.0
             let diff = targetScrollOffset - scrollOffset
             let snapThreshold: CGFloat = 0.5
             if abs(diff) > snapThreshold {
-                // 非时间控制：指数收敛，距离越远移动越快
-                let t: CGFloat = 0.18
-                scrollOffset += diff * t
+                // 75ms 时间常数的指数收敛：与刷新率无关，120Hz 不再比 60Hz 快一倍。
+                let progress = 1 - exp(-dt / 0.075)
+                scrollOffset += diff * progress
             } else {
                 scrollOffset = targetScrollOffset
                 scrollVelocity = 0
@@ -739,6 +749,7 @@ final class CAGridView: NSView, CALayerDelegate, NSDraggingSource {
         
         if needsAnimation && animationsEnabled {
             isScrollAnimating = true
+            scrollAnimationLastTick = 0
             if let duration = revealDuration, duration.isFinite, duration > 0 {
                 layoutRevealPageMotion = LayoutRevealFeedback.PageMotion(
                     from: scrollOffset, to: targetScrollOffset, pageStride: pageStride, duration: duration)

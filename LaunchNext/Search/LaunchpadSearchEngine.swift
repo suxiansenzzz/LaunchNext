@@ -79,6 +79,53 @@ final class LaunchpadSearchEngine: ObservableObject {
         return containsFilter(items: candidates, query: trimmedQuery)
     }
 
+    // MARK: - 结果记忆化
+
+    private struct FilterCacheKey: Equatable {
+        let query: String
+        let fuzzyEnabled: Bool
+        let items: [LaunchpadItem]
+        let searchOnlyItems: [LaunchpadItem]
+        let indexRevision: UInt
+    }
+
+    private let filterCacheLock = NSLock()
+    private var filterCacheKey: FilterCacheKey?
+    private var filterCache: [LaunchpadItem] = []
+
+    /// 视图一次求值会多次访问 filteredItems。同一份输入只完整计算一次，
+    /// 避免同一次刷新里重复执行模糊打分与排序。
+    /// indexRevision 参与 key，这样后台拼音转写完成后结果会自然失效。
+    func cachedFilter(items: [LaunchpadItem],
+                      searchOnlyItems: [LaunchpadItem] = [],
+                      query: String,
+                      fuzzyEnabled: Bool) -> [LaunchpadItem] {
+        let key = FilterCacheKey(query: query,
+                                 fuzzyEnabled: fuzzyEnabled,
+                                 items: items,
+                                 searchOnlyItems: searchOnlyItems,
+                                 indexRevision: indexRevision)
+
+        filterCacheLock.lock()
+        if let cachedKey = filterCacheKey, cachedKey == key {
+            let cached = filterCache
+            filterCacheLock.unlock()
+            return cached
+        }
+        filterCacheLock.unlock()
+
+        let result = filter(items: items,
+                            searchOnlyItems: searchOnlyItems,
+                            query: query,
+                            fuzzyEnabled: fuzzyEnabled)
+
+        filterCacheLock.lock()
+        filterCacheKey = key
+        filterCache = result
+        filterCacheLock.unlock()
+        return result
+    }
+
     private func fuzzyFilter(items: [LaunchpadItem], query: String) -> [LaunchpadItem] {
         var candidates: [Candidate] = []
         var seenApps = Set<String>()

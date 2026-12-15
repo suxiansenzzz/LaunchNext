@@ -201,7 +201,8 @@ private struct LaunchpadItemButtonContent: View {
             }
             .scaleEffect(iconScale)
             .animation(LNAnimations.springFast, value: isSelected)
-            .animation(LNAnimations.springFast, value: isHovered)
+            // 悬停用短促 easeOut：比弹簧更跟手，也不会在放大结束时回弹。
+            .animation(LNAnimations.pressFeedback, value: isHovered)
 
             if showLabel {
                 Text(item.name)
@@ -224,9 +225,7 @@ private struct LaunchpadItemButtonContent: View {
                 return
             }
             if isHovered != hovering {
-                withAnimation(LNAnimations.springFast) {
-                    isHovered = hovering
-                }
+                isHovered = hovering
             }
         }
         .onChange(of: shouldAllowHover) { _, allow in
@@ -263,7 +262,7 @@ private struct PressFeedbackButtonStyle: ButtonStyle {
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
             .scaleEffect(scale(for: configuration))
-            .animation(LNAnimations.springFast,
+            .animation(LNAnimations.pressFeedback,
                        value: configuration.isPressed && enabled && shouldAllowPressFeedback)
     }
 

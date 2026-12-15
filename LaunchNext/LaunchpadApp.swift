@@ -1401,7 +1401,9 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSGestureR
         
         applyCornerRadius()
         window?.alphaValue = 0
-        window?.contentView?.alphaValue = 0
+        // 只对窗口本身做 alpha 动画；contentView 保持不透明，避免两层 alpha
+        // 相乘造成淡入曲线非线性，也省掉一整棵视图树的离屏合成。
+        window?.contentView?.alphaValue = 1
         windowIsVisible = false
 
         // 初始化完成后执行首个淡入
@@ -1698,7 +1700,7 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSGestureR
 
         if window.alphaValue <= 0.01 || !windowIsVisible {
             window.alphaValue = 0
-            window.contentView?.alphaValue = 0
+            window.contentView?.alphaValue = 1
         }
 
         window.makeKeyAndOrderFront(nil)
@@ -1803,10 +1805,9 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSGestureR
             ctx.duration = appStore.windowAnimationDuration
             ctx.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
             window.animator().alphaValue = targetAlpha
-            window.contentView?.animator().alphaValue = targetAlpha
         }, completionHandler: {
             window.alphaValue = targetAlpha
-            window.contentView?.alphaValue = targetAlpha
+            window.contentView?.alphaValue = 1
             self.isAnimatingWindow = false
             completion?()
             if resumePending {

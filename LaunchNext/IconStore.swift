@@ -231,6 +231,8 @@ final class FolderPreviewCache {
 
     private init() {
         cache.countLimit = 120
+        // 文件夹九宫格预览按像素计算成本，避免大尺寸预览长期占满内存。
+        cache.totalCostLimit = 12 * 1024 * 1024
     }
 
     func image(forKey key: String) -> NSImage? {
@@ -238,7 +240,12 @@ final class FolderPreviewCache {
     }
 
     func store(_ image: NSImage, forKey key: String) {
-        cache.setObject(image, forKey: key as NSString)
+        let rep = image.representations.max {
+            max($0.pixelsWide, $0.pixelsHigh) < max($1.pixelsWide, $1.pixelsHigh)
+        }
+        let width = rep?.pixelsWide ?? Int(image.size.width)
+        let height = rep?.pixelsHigh ?? Int(image.size.height)
+        cache.setObject(image, forKey: key as NSString, cost: max(1, width * height * 4))
     }
 
     func clear() {

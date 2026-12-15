@@ -112,12 +112,17 @@ final class AppCacheManager: ObservableObject {
     /// 获取缓存的应用信息
     func getCachedAppInfo(for appPath: String) -> AppInfo? {
         let key = cacheKeyGenerator.generateAppInfoKey(for: appPath)
+        // 与写入端共用同一把锁，避免字典在后台写入时被前台并发读取。
+        cacheLock.lock()
+        defer { cacheLock.unlock() }
         return appInfoCache[key]
     }
     
     /// 获取缓存的网格布局数据
     func getCachedGridLayout(for layoutKey: String) -> Any? {
         let key = cacheKeyGenerator.generateGridLayoutKey(for: layoutKey)
+        cacheLock.lock()
+        defer { cacheLock.unlock() }
         return gridLayoutCache[key]
     }
     

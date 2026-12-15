@@ -25,6 +25,18 @@ enum LNAnimations {
         guard AnimationPreferences.isEnabled else { return .linear(duration: 0.0001) }
         return .easeOut(duration: 0.16)
     }
+
+    /// 文件夹打开时 header / 页码指示器的轻微淡出。CA 呈现负责主体动画。
+    static var folderBackdrop: Animation {
+        guard AnimationPreferences.isEnabled else { return .linear(duration: 0.0001) }
+        return .easeOut(duration: 0.18)
+    }
+
+    /// 图标悬停与按压反馈：短促 easeOut 比弹簧更跟手，也没有过冲回弹。
+    static var pressFeedback: Animation {
+        guard AnimationPreferences.isEnabled else { return .linear(duration: 0.0001) }
+        return .easeOut(duration: 0.12)
+    }
     
     // MARK: - Transitions
     static var folderOpenTransition: AnyTransition {

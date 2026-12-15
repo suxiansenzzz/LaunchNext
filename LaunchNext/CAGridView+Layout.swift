@@ -137,11 +137,14 @@ extension CAGridView {
         // Icon layer
         let iconLayer = CALayer()
         iconLayer.name = "icon"
-        iconLayer.contentsGravity = .resizeAspect
-        iconLayer.contentsScale = NSScreen.main?.backingScaleFactor ?? 2.0
+        // .resize 让位图精确铺满 bounds：.resizeAspect 会按比例居中，位图尺寸与
+        // bounds 差一点点就会二次插值，图标边缘发虚。
+        iconLayer.contentsGravity = .resize
+        iconLayer.contentsScale = iconRenderScale
         iconLayer.masksToBounds = false
-        iconLayer.shouldRasterize = true
-        iconLayer.rasterizationScale = NSScreen.main?.backingScaleFactor ?? 2.0
+        // 内容本身就是静态 CGImage，栅格化只会多一次重采样并额外占内存。
+        iconLayer.shouldRasterize = false
+        iconLayer.rasterizationScale = iconRenderScale
         iconLayer.drawsAsynchronously = true
         iconLayer.shadowOpacity = 0
 
@@ -150,7 +153,7 @@ extension CAGridView {
         // 文字标签层 - 匹配原 SwiftUI 样式
         let textLayer = CATextLayer()
         textLayer.name = "label"
-        textLayer.contentsScale = NSScreen.main?.backingScaleFactor ?? 2.0
+        textLayer.contentsScale = iconRenderScale
         textLayer.fontSize = labelFontSize
         textLayer.font = NSFont.systemFont(ofSize: labelFontSize, weight: labelFontWeight)
         textLayer.isHidden = !showLabels
@@ -160,7 +163,7 @@ extension CAGridView {
 
         // 性能优化：栅格化文字层
         textLayer.shouldRasterize = true
-        textLayer.rasterizationScale = NSScreen.main?.backingScaleFactor ?? 2.0
+        textLayer.rasterizationScale = iconRenderScale
 
         // Match system label color for light/dark
         textLayer.foregroundColor = currentLabelColor().cgColor
@@ -267,33 +270,95 @@ extension CAGridView {
         }
     }
 
+    /// 图标位图的像素边长（整数），图层与位图都必须按它对齐。
+    var iconPixelSide: Int {
+        max(1, Int((iconSize * iconRenderScale).rounded(.up)))
+    }
+
+    /// 图层的点边长：像素数正好是 iconPixelSide，避免非整数缩放。
+    var effectiveIconSize: CGFloat {
+        CGFloat(iconPixelSide) / iconRenderScale
+    }
+
+    /// 渲染倍率必须跟随窗口所在屏幕：用 NSScreen.main 在副屏时会拿到另一块屏的倍率，
+    /// 图层与位图倍率不匹配，图标就会被缩放采样发糊。
+    func syncIconRenderScale() {
+        let backing = max(1, window?.backingScaleFactor ?? NSScreen.main?.backingScaleFactor ?? 2)
+        guard abs(backing - iconRenderScale) > 0.01 else { return }
+        iconRenderScale = backing
+        iconCacheLock.lock()
+        iconCache.removeAll()
+        iconCacheLock.unlock()
+        for pageLayers in iconLayers {
+            for container in pageLayers {
+                for sub in container.sublayers ?? [] where sub.name == "icon" || sub.name == "label" {
+                    sub.contentsScale = backing
+                    sub.rasterizationScale = backing
+                }
+            }
+        }
+    }
+
     func getCachedIcon(for path: String) -> CGImage? {
+        let key = iconCacheKey(for: path)
         iconCacheLock.lock()
         defer { iconCacheLock.unlock() }
-        return iconCache[path]
+        return iconCache[key]
+    }
+
+    /// 位图内容与「路径 + 渲染像素尺寸」强绑定：窗口换到不同倍率的屏幕后，
+    /// 旧位图被拉伸就会明显发糊，必须按像素尺寸重新生成。
+    private func iconCacheKey(for path: String) -> String {
+        let pixelSide = Int((iconSize * iconRenderScale).rounded(.up))
+        return "\(path)|\(pixelSide)"
     }
 
     func loadIcon(for path: String, icon: NSImage) -> CGImage? {
+        let key = iconCacheKey(for: path)
         iconCacheLock.lock()
-        if let cached = iconCache[path] {
+        if let cached = iconCache[key] {
             iconCacheLock.unlock()
             return cached
         }
         iconCacheLock.unlock()
 
-        // 渲染为 CGImage
-        let size = NSSize(width: iconSize * 2, height: iconSize * 2) // Retina
-        let image = NSImage(size: size)
-        image.lockFocus()
-        icon.draw(in: NSRect(origin: .zero, size: size))
-        image.unlockFocus()
+        // 显式按「显示像素」建立位图，避免之后再被任何一层缩放：
+        // 位图尺寸 = iconSize × 屏幕倍率，图层按 1:1 铺满。
+        let scale = iconRenderScale
+        let pixelSide = max(1, Int((iconSize * scale).rounded(.up)))
 
-        guard let cgImage = image.cgImage(forProposedRect: nil, context: nil, hints: nil) else {
+        // 关键：源图必须超采样。
+        // icns 里通常有 128/256/512/1024 多档表示。若直接取「刚好够用」的 256px
+        // 缩到 170px，边缘过渡带会从 2px 变成 3px、梯度峰值掉约 30%，肉眼就是「糊」。
+        // 这里强制取「像素数 ≥ 目标 × 2」的最小表示，做一次高质量下采样。
+        let desiredSourcePixels = pixelSide * 2
+        let reps = icon.representations.filter { $0.pixelsWide > 0 && $0.pixelsHigh > 0 }
+        let sortedReps = reps.sorted {
+            max($0.pixelsWide, $0.pixelsHigh) < max($1.pixelsWide, $1.pixelsHigh)
+        }
+        let sourceRep = sortedReps.first {
+            max($0.pixelsWide, $0.pixelsHigh) >= desiredSourcePixels
+        } ?? sortedReps.last
+
+        guard let source = sourceRep?.cgImage(forProposedRect: nil, context: nil, hints: nil)
+                ?? icon.cgImage(forProposedRect: nil, context: nil, hints: nil),
+              let ctx = CGContext(data: nil, width: pixelSide, height: pixelSide,
+                                  bitsPerComponent: 8, bytesPerRow: 0,
+                                  space: CGColorSpaceCreateDeviceRGB(),
+                                  bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else {
             return nil
         }
+        ctx.interpolationQuality = .high
+        ctx.draw(source, in: CGRect(x: 0, y: 0, width: pixelSide, height: pixelSide))
+
+        guard let cgImage = ctx.makeImage() else { return nil }
 
         iconCacheLock.lock()
-        iconCache[path] = cgImage
+        // 位图缓存必须有上限：图层已持有 contents，清空不会闪屏，下次刷新重新生成。
+        if iconCache.count >= 400 {
+            iconCache.removeAll()
+        }
+        iconCache[key] = cgImage
         iconCacheLock.unlock()
 
         return cgImage
@@ -336,9 +401,19 @@ extension CAGridView {
         let cellHeight = usableHeight / CGFloat(max(rows, 1))
         let strideX = cellWidth + columnSpacing
 
-        let actualIconSize = iconSize
+        // iconSize 通常是小数（columnWidth 除不尽），而位图必须是整数像素；
+        // 若直接用 iconSize 当图层边长，182.4px 的图层配 183px 的位图，
+        // Core Animation 会做一次非整数重采样，图标就"软"了。
+        // 这里把边长取整到设备像素，保证图层像素数与位图像素数完全相等。
+        let actualIconSize = effectiveIconSize
         let labelHeight: CGFloat = showLabels ? (labelFontSize + 8) : 0
         let labelTopSpacing: CGFloat = showLabels ? 6 : 0
+        // 图标位置必须落在设备像素上：cellHeight 常是小数（如 100.33），
+        // 图层落在半像素上会被插值采样，视觉上就是「图标模糊」。
+        let backing = max(1, window?.backingScaleFactor ?? NSScreen.main?.backingScaleFactor ?? 2)
+        func alignToPixel(_ value: CGFloat) -> CGFloat {
+            (value * backing).rounded() / backing
+        }
 
         for (pageIndex, pageLayers) in iconLayers.enumerated() {
             for (localIndex, containerLayer) in pageLayers.enumerated() {
@@ -352,12 +427,14 @@ extension CAGridView {
                 let containerX = CGFloat(pageIndex) * pageStride + cellOriginX
                 let containerY = cellOriginY + (cellHeight - totalHeight) / 2
 
-                containerLayer.frame = CGRect(x: containerX, y: containerY, width: cellWidth, height: totalHeight)
+                containerLayer.frame = CGRect(x: alignToPixel(containerX), y: alignToPixel(containerY),
+                                              width: cellWidth, height: totalHeight)
 
                 if let iconLayer = containerLayer.sublayers?.first(where: { $0.name == "icon" }) {
                     let iconX = (cellWidth - actualIconSize) / 2
                     let iconY = labelHeight + labelTopSpacing
-                    let iconFrame = CGRect(x: iconX, y: iconY, width: actualIconSize, height: actualIconSize)
+                    let iconFrame = CGRect(x: alignToPixel(iconX), y: alignToPixel(iconY),
+                                           width: actualIconSize, height: actualIconSize)
                     iconLayer.frame = iconFrame
 
                     if let checkboxLayer = containerLayer.sublayers?.first(where: { $0.name == "batchSelectionCheckbox" }) {
@@ -535,6 +612,7 @@ extension CAGridView {
         CATransaction.commit()
 
         // Force layout update, especially important when bounds become valid after items were set
+        syncIconRenderScale()
         updateLayout()
         refreshTrashDropZoneFrame()
         needsLayoutRefresh = false

@@ -242,10 +242,11 @@ struct LaunchpadView: View {
     }
 
     var filteredItems: [LaunchpadItem] {
-        searchEngine.filter(items: appStore.items,
-                            searchOnlyItems: appStore.hiddenSearchItems,
-                            query: appStore.searchQuery,
-                            fuzzyEnabled: appStore.fuzzySearchEnabled)
+        // 走记忆化入口：一次视图求值里本属性会被多处读取，不能每次都重算全量搜索。
+        searchEngine.cachedFilter(items: appStore.items,
+                                  searchOnlyItems: appStore.hiddenSearchItems,
+                                  query: appStore.searchQuery,
+                                  fuzzyEnabled: appStore.fuzzySearchEnabled)
     }
     
     var pages: [[LaunchpadItem]] {
@@ -759,6 +760,7 @@ struct LaunchpadView: View {
             )
             .opacity(isFolderOpen ? 0.1 : 1)
             .allowsHitTesting(!isFolderOpen)
+            .animation(LNAnimations.folderBackdrop, value: isFolderOpen)
 
             // 分类栏必须挂进视图树，否则分类浏览面板没有任何入口。
             if appStore.apps.count > 0 {
@@ -797,6 +799,7 @@ struct LaunchpadView: View {
                 .padding(.bottom, CGFloat(indicatorOffset))
                 .opacity(isFolderOpen ? 0.1 : 1)
                 .allowsHitTesting(!isFolderOpen)
+                .animation(LNAnimations.folderBackdrop, value: isFolderOpen)
             }
 
             // 在页面指示圆点下方添加动态padding
@@ -837,7 +840,7 @@ struct LaunchpadView: View {
                     .onTapGesture {
                         if !appStore.isFolderNameEditing {
                             let closingFolder = appStore.openFolder
-                            withAnimation(LNAnimations.springFast) { appStore.openFolder = nil }
+                            dismissFolder()
                             if let folder = closingFolder,
                                let idx = filteredItems.firstIndex(of: .folder(folder)) {
                                 isKeyboardNavigationActive = true
@@ -905,9 +908,7 @@ struct LaunchpadView: View {
                         initialRevealAppPath: folderAppToReveal,
                         onClose: {
                             let closingFolder = appStore.openFolder
-                            withAnimation(LNAnimations.springFast) {
-                                appStore.openFolder = nil
-                            }
+                            dismissFolder()
                             // 关闭后将键盘导航选中项切换到该文件夹
                             if let folder = closingFolder,
                                let idx = filteredItems.firstIndex(of: .folder(folder)) {
@@ -1229,9 +1230,7 @@ struct LaunchpadView: View {
                         pageSpacing: config.pageSpacing,
                         onOpenApp: nil,
                         onOpenFolder: { folder in
-                            withAnimation(LNAnimations.springFast) {
-                                appStore.openFolder = folder
-                            }
+                            presentFolder(folder)
                         },
                         externalDragSourceIndex: externalDragSourceIndex,
                         externalDragHoverIndex: externalDragHoverIndex,
@@ -1524,9 +1523,31 @@ struct LaunchpadView: View {
         return false
     }
 
+    // MARK: - 文件夹呈现状态
+
+    /// CA 渲染路径的展开/收起动画完全由 CAFolderPresentation 在图层层完成，
+    /// 这里直接写状态即可；SwiftUI 回退路径才需要显式动画。
+    /// 用 withAnimation 包住 openFolder 会让 SwiftUI 在整个弹簧时长内逐帧重算
+    /// 整棵视图树，与 CA 动画重复劳动，是打开文件夹时掉帧的主要原因。
+    private func presentFolder(_ folder: FolderInfo) {
+        if appStore.useCAGridRenderer {
+            appStore.openFolder = folder
+        } else {
+            withAnimation(LNAnimations.springFast) { appStore.openFolder = folder }
+        }
+    }
+
+    private func dismissFolder() {
+        if appStore.useCAGridRenderer {
+            appStore.openFolder = nil
+        } else {
+            withAnimation(LNAnimations.springFast) { appStore.openFolder = nil }
+        }
+    }
+
     private func closePresentedFolder() {
         let closingFolder = appStore.openFolder
-        withAnimation(LNAnimations.springFast) { appStore.openFolder = nil }
+        dismissFolder()
         if let folder = closingFolder,
            let index = filteredItems.firstIndex(where: { $0.id == "folder_\(folder.id)" }) {
             isKeyboardNavigationActive = true
@@ -1553,9 +1574,7 @@ struct LaunchpadView: View {
         case .app(let app):
             launchApp(app)
         case .folder(let folder):
-            withAnimation(LNAnimations.springFast) {
-                appStore.openFolder = folder
-            }
+            presentFolder(folder)
         case .missingApp:
             NSSound.beep()
         case .empty:
@@ -2629,9 +2648,7 @@ extension LaunchpadView {
         if isFolderOpen {
             if event.keyCode == 53 { // esc
                 let closingFolder = appStore.openFolder
-                withAnimation(LNAnimations.springFast) {
-                    appStore.openFolder = nil
-                }
+                dismissFolder()
                 if let folder = closingFolder,
                    let idx = filteredItems.firstIndex(of: .folder(folder)) {
                     isKeyboardNavigationActive = true

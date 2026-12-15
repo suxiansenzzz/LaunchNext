@@ -31,6 +31,13 @@ extension CAGridView {
         guard stride > 0 else { return }
         let first = max(0, Int(floor(-scrollOffset / stride)) - 1)
         let last = min(iconLayers.count - 1, Int(ceil((-scrollOffset + bounds.width) / stride)))
+        // 快速路径：没有拖拽/合并/溶解，且可见页里没有文件夹时直接返回。
+        // 翻页期间本函数每帧都会调用，避免先构造成千的 layer 数组再做判断。
+        if folderGlassOverlay == nil, draggingLayer == nil, folderMergeLanding == nil,
+           folderDissolveTransition?.startedAt == nil,
+           !visiblePagesContainFolder(first: first, last: last) {
+            return
+        }
         var visible: [CALayer] = []
         if first <= last {
             for index in first...last { visible.append(contentsOf: iconLayers[index]) }
@@ -61,5 +68,17 @@ extension CAGridView {
                      handoffContainer: handoffContainer, handoff: folderGlassHandoff,
                      geometryChanged: geometryChanged
                         || CACurrentMediaTime() < folderGlassAnimationDeadline)
+    }
+
+    /// 可见页内是否存在文件夹项。用 items 判断比逐个检查 layer 子层便宜得多。
+    private func visiblePagesContainFolder(first: Int, last: Int) -> Bool {
+        guard itemsPerPage > 0, first <= last, last >= 0, !items.isEmpty else { return false }
+        for page in first...last {
+            let start = page * itemsPerPage
+            guard start < items.count else { continue }
+            let end = min(items.count, start + itemsPerPage)
+            for index in start..<end where items[index].isFolder { return true }
+        }
+        return false
     }
 }
