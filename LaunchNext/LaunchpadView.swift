@@ -1020,13 +1020,14 @@ struct LaunchpadView: View {
     private var categoryBar: some View {
         let counts = appStore.categoryCounts()
         let categories = AppCategory.allCases.filter { counts[$0, default: 0] > 0 }
+        // 「全部」必须与各分类同口径（都数应用），否则有文件夹时会出现
+        // 「其他 159」比「全部 140」还大的怪事：网格把整个文件夹算作一个条目。
+        let totalAppCount = counts.values.reduce(0, +)
         return ScrollView(.horizontal, showsIndicators: false) {
             HStack(spacing: 8) {
-                // 「全部」点下去回到主网格，所以数量要跟网格条目一致；
-                // 分类 chip 则统计该分类面板里会列出的应用数（含已收进文件夹的）。
                 categoryChip(title: appStore.localized(.categoryAllApps),
                              symbol: "square.grid.2x2",
-                             count: appStore.items.count,
+                             count: totalAppCount,
                              isSelected: appStore.selectedCategory == nil) {
                     // 面板淡入淡出由 gridRegion 外层的 .animation(panelFade) 负责，
                     // 这里不再用 withAnimation 包裹全局状态，避免逐帧重算整棵视图树。
