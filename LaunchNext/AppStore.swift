@@ -4849,7 +4849,9 @@ final class AppStore: ObservableObject {
     
     func addAppToFolder(_ app: AppInfo, folder: FolderInfo) {
         guard let folderIndex = folders.firstIndex(of: folder) else { return }
-        
+        // 非自定义排序下 items 的写入会被重排掉，槽位操作会静默失效，
+        // 所以任何手工编辑都先切回自定义顺序。
+        switchToManualOrderForEditing()
         
         // 创建新的FolderInfo实例，确保SwiftUI能够检测到变化
         var updatedFolder = folders[folderIndex]
@@ -4894,7 +4896,8 @@ final class AppStore: ObservableObject {
     
     func removeAppFromFolder(_ app: AppInfo, folder: FolderInfo) {
         guard let folderIndex = folders.firstIndex(of: folder) else { return }
-        
+        // 同 addAppToFolder：手工编辑必须回到自定义顺序，否则槽位写入会被重排覆盖。
+        switchToManualOrderForEditing()
         
         // 创建新的FolderInfo实例，确保SwiftUI能够检测到变化
         var updatedFolder = folders[folderIndex]
