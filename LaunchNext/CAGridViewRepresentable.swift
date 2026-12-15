@@ -126,7 +126,8 @@ struct CAGridViewRepresentable: NSViewRepresentable {
         }
 
         view.onEmptyAreaClicked = {
-            // 点击空白区域关闭窗口
+            // 分类面板/文件夹面板开着时，网格本身不可见，空白点击不该直接关掉启动台。
+            guard appStore.openFolder == nil, !appStore.isCategoryBrowserVisible else { return }
             AppDelegate.shared?.hideWindow()
         }
 

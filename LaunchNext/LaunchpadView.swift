@@ -136,8 +136,15 @@ private extension View {
     }
 }
 
-/// 顶栏空白区：窗口模式下拖动它移动窗口，单击仍然关闭启动台。
-/// 无边框窗口没有标题栏，这是唯一的拖动入口。
+/// 分类栏内容的自然宽度，用来判断是否需要显示左右翻页箭头。
+private struct CategoryBarContentWidthKey: PreferenceKey {
+    static var defaultValue: CGFloat = 0
+    static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) {
+        value = max(value, nextValue())
+    }
+}
+
+/// 顶栏空白区：窗口模式下拖动它移动窗口，单击仍然关闭启动台。/// 无边框窗口没有标题栏，这是唯一的拖动入口。
 private struct HeaderDragCatcher: NSViewRepresentable {
     let isDraggable: Bool
     let onTap: () -> Void
@@ -232,6 +239,10 @@ struct LaunchpadView: View {
     @State private var currentAppHeight: CGFloat = 0
     @State private var currentIconSize: CGFloat = 0
     @State private var headerTotalHeight: CGFloat = 0
+    /// 分类栏内容实测宽度，用于判断是否需要显示翻页箭头。
+    @State private var categoryBarContentWidth: CGFloat = 0
+    /// 分类栏当前对齐到的分类下标（翻页箭头用）。
+    @State private var categoryBarAnchor: Int = 0
     
     // 性能优化：使用静态缓存避免状态修改问题
     private static var geometryCache: [String: CGPoint] = [:]
@@ -717,6 +728,7 @@ struct LaunchpadView: View {
 
     private func handleHeaderBackgroundTap() {
         guard appStore.openFolder == nil,
+              !appStore.isCategoryBrowserVisible,
               !appStore.isSetting,
               !appStore.isFolderNameEditing,
               draggingItem == nil else { return }
@@ -791,6 +803,17 @@ struct LaunchpadView: View {
 
                     HStack(spacing: 8) {
                         Spacer()
+                        // 搜索框以前只能靠 ⌘A + Delete 清空，鼠标用户没有出口。
+                        if !appStore.searchText.isEmpty {
+                            Button {
+                                appStore.searchText = ""
+                                isSearchFieldFocused = true
+                            } label: {
+                                toolbarSymbol("xmark.circle.fill")
+                            }
+                            .buttonStyle(.plain)
+                            .help(appStore.localized(.searchPlaceholder))
+                        }
                         if appStore.showQuickRefreshButton {
                             Button {
                                 appStore.refresh()
@@ -876,6 +899,10 @@ struct LaunchpadView: View {
                 }
                 .padding(.top, CGFloat(indicatorTopPadding))
                 .padding(.bottom, CGFloat(indicatorOffset))
+                // 圆点之间的空白原来落不到任何手势上，点下去毫无反应（死区）；
+                // 圆点本身是 Button，仍会先吃掉自己的点击。
+                .contentShape(Rectangle())
+                .onTapGesture { handleMarginTap() }
                 .opacity(isFolderOpen ? 0.1 : 1)
                 .allowsHitTesting(!isFolderOpen)
                 .animation(LNAnimations.folderBackdrop, value: isFolderOpen)
@@ -1031,9 +1058,7 @@ struct LaunchpadView: View {
                         .frame(height: bottomPad)
                         .contentShape(Rectangle())
                         .onTapGesture {
-                            if appStore.openFolder == nil && !appStore.isFolderNameEditing {
-                                AppDelegate.shared?.hideWindow()
-                            }
+                            handleMarginTap()
                         }
                 }
                 .ignoresSafeArea()
@@ -1044,18 +1069,14 @@ struct LaunchpadView: View {
                         .frame(width: sidePad)
                         .contentShape(Rectangle())
                         .onTapGesture {
-                            if appStore.openFolder == nil && !appStore.isFolderNameEditing {
-                                AppDelegate.shared?.hideWindow()
-                            }
+                            handleMarginTap()
                         }
                     Spacer()
                     Rectangle().fill(Color.clear)
                         .frame(width: sidePad)
                         .contentShape(Rectangle())
                         .onTapGesture {
-                            if appStore.openFolder == nil && !appStore.isFolderNameEditing {
-                                AppDelegate.shared?.hideWindow()
-                            }
+                            handleMarginTap()
                         }
                 }
                 .ignoresSafeArea()
@@ -1081,40 +1102,109 @@ struct LaunchpadView: View {
         // 「全部」必须与各分类同口径（都数应用），否则有文件夹时会出现
         // 「其他 159」比「全部 140」还大的怪事：网格把整个文件夹算作一个条目。
         let totalAppCount = counts.values.reduce(0, +)
-        return ScrollView(.horizontal, showsIndicators: false) {
-            HStack(spacing: 8) {
-                categoryChip(title: appStore.localized(.categoryAllApps),
-                             symbol: "square.grid.2x2",
-                             count: totalAppCount,
-                             isSelected: appStore.selectedCategory == nil) {
-                    // 面板淡入淡出由 gridRegion 外层的 .animation(panelFade) 负责，
-                    // 这里不再用 withAnimation 包裹全局状态，避免逐帧重算整棵视图树。
-                    appStore.closeCategoryBrowser()
+        return GeometryReader { barGeo in
+            ScrollViewReader { proxy in
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 8) {
+                        categoryChip(title: appStore.localized(.categoryAllApps),
+                                     symbol: "square.grid.2x2",
+                                     count: totalAppCount,
+                                     isSelected: appStore.selectedCategory == nil) {
+                            // 面板淡入淡出由 gridRegion 外层的 .animation(panelFade) 负责，
+                            // 这里不再用 withAnimation 包裹全局状态，避免逐帧重算整棵视图树。
+                            appStore.closeCategoryBrowser()
+                        }
+                        .id(Self.categoryBarAllChipID)
+                        ForEach(categories) { category in
+                            categoryChip(title: appStore.localized(category.localizationKey),
+                                         symbol: category.symbolName,
+                                         count: counts[category, default: 0],
+                                         isSelected: appStore.selectedCategory == category) {
+                                appStore.selectedCategory = category
+                                appStore.isCategoryBrowserVisible = true
+                            }
+                            .id(category)
+                        }
+                    }
+                    // 不再额外内缩：第一个 chip 的左缘和网格内容左缘对齐。
+                    .background {
+                        GeometryReader { contentGeo in
+                            Color.clear
+                                .preference(key: CategoryBarContentWidthKey.self,
+                                            value: contentGeo.size.width)
+                        }
+                    }
                 }
-                ForEach(categories) { category in
-                    categoryChip(title: appStore.localized(category.localizationKey),
-                                 symbol: category.symbolName,
-                                 count: counts[category, default: 0],
-                                 isSelected: appStore.selectedCategory == category) {
-                        appStore.selectedCategory = category
-                        appStore.isCategoryBrowserVisible = true
+                .onPreferenceChange(CategoryBarContentWidthKey.self) { width in
+                    categoryBarContentWidth = width
+                }
+                // 尾部渐隐：内容超出可视宽度时给出「还能横向滚动」的暗示，
+                // 避免最后一个 chip 被边缘硬切掉半个字。
+                .mask(
+                    LinearGradient(stops: [
+                        .init(color: .black, location: 0),
+                        .init(color: .black, location: 0.93),
+                        .init(color: .clear, location: 1)
+                    ], startPoint: .leading, endPoint: .trailing)
+                )
+                // 鼠标没有触控板那种横扫手势，溢出时必须给出可点的翻页入口，
+                // 否则窗口模式下后半截分类根本够不着。
+                .overlay(alignment: .trailing) {
+                    if categoryBarContentWidth > barGeo.size.width + 1 {
+                        HStack(spacing: 4) {
+                            categoryBarStepButton(systemName: "chevron.left",
+                                                  disabled: categoryBarAnchor == 0) {
+                                let target = max(0, categoryBarAnchor - Self.categoryBarStep)
+                                categoryBarAnchor = target
+                                withAnimation(LNAnimations.panelFade) {
+                                    proxy.scrollTo(categories.indices.contains(target)
+                                                   ? AnyHashable(categories[target])
+                                                   : AnyHashable(Self.categoryBarAllChipID),
+                                                   anchor: .leading)
+                                }
+                            }
+                            categoryBarStepButton(systemName: "chevron.right",
+                                                  disabled: categoryBarAnchor >= categories.count - 1) {
+                                let target = min(categories.count - 1,
+                                                 categoryBarAnchor + Self.categoryBarStep)
+                                guard categories.indices.contains(target) else { return }
+                                categoryBarAnchor = target
+                                withAnimation(LNAnimations.panelFade) {
+                                    proxy.scrollTo(categories[target], anchor: .leading)
+                                }
+                            }
+                        }
+                        .padding(.leading, 12)
+                        .background {
+                            LinearGradient(colors: [.clear, .black.opacity(0.001)],
+                                           startPoint: .leading, endPoint: .trailing)
+                        }
                     }
                 }
             }
-            // 不再额外内缩：第一个 chip 的左缘和网格内容左缘对齐。
         }
-        // 尾部渐隐：内容超出可视宽度时给出「还能横向滚动」的暗示，
-        // 避免最后一个 chip 被边缘硬切掉半个字。
-        .mask(
-            LinearGradient(stops: [
-                .init(color: .black, location: 0),
-                .init(color: .black, location: 0.93),
-                .init(color: .clear, location: 1)
-            ], startPoint: .leading, endPoint: .trailing)
-        )
         // 分类栏与网格同宽（父容器已按 horizontalPadding 内缩）。
         .frame(maxWidth: .infinity)
         .frame(height: 30)
+    }
+
+    private static let categoryBarAllChipID = "category.all"
+    private static let categoryBarStep = 4
+
+    private func categoryBarStepButton(systemName: String,
+                                       disabled: Bool,
+                                       action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Image(systemName: systemName)
+                .font(.system(size: 9, weight: .bold))
+                .foregroundStyle(Color.primary.opacity(disabled ? 0.25 : 0.75))
+                .frame(width: 20, height: 20)
+                .background(Circle().fill(.regularMaterial))
+                .overlay(Circle().strokeBorder(Color.primary.opacity(0.08), lineWidth: 0.8))
+        }
+        .buttonStyle(.plain)
+        .disabled(disabled)
+        .help(disabled ? "" : "查看更多分类")
     }
 
     private func categoryChip(title: String,
@@ -1623,6 +1713,20 @@ struct LaunchpadView: View {
         } else {
             withAnimation(LNAnimations.springFast) { appStore.openFolder = nil }
         }
+    }
+
+    /// 窗口边距/顶栏空白的点击：浮层开着就只收浮层，否则才关闭启动台。
+    private func handleMarginTap() {
+        guard !appStore.isFolderNameEditing else { return }
+        if appStore.openFolder != nil {
+            dismissFolder()
+            return
+        }
+        if appStore.isCategoryBrowserVisible {
+            appStore.closeCategoryBrowser()
+            return
+        }
+        AppDelegate.shared?.hideWindow()
     }
 
     private func closePresentedFolder() {
@@ -2755,27 +2859,25 @@ extension LaunchpadView {
             return event
         }
 
-        guard !filteredItems.isEmpty else { return event }
-        let code = event.keyCode
         // The CA grid tracks its own drags; draggingItem only covers the classic grid.
         let isItemDragActive = draggingItem != nil || folderPresentation.grid?.isItemDragInProgress == true
 
-        // Esc closes the launcher. When a search found nothing, the first Esc
-        // clears it instead, and the next one closes.
-        if code == 53, !isItemDragActive {
+        // Esc：先清空搜索，再关闭启动台。必须在「结果为空就返回」的守卫之前处理，
+        // 否则搜索无结果时 Esc 会被直接放行，表现成完全没反应。
+        if event.keyCode == 53, !isItemDragActive {
             // An input method cancels its composition with Esc first.
             if isSearchFieldFocused, isIMEComposing() { return event }
-            if filteredItems.isEmpty {
-                // Settings handles its own Esc, as it did before.
-                if appStore.isSetting { return event }
-                if !appStore.searchText.isEmpty {
-                    appStore.clearSearch()
-                    return nil
-                }
+            if appStore.isSetting { return event }
+            if !appStore.searchText.isEmpty {
+                appStore.clearSearch()
+                return nil
             }
             AppDelegate.shared?.hideWindow()
             return nil
         }
+
+        guard !filteredItems.isEmpty else { return event }
+        let code = event.keyCode
 
         guard !filteredItems.isEmpty else { return event }
         // A fresh key press may bounce at an edge again; its repeats may not.
