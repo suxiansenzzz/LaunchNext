@@ -4749,17 +4749,21 @@ final class AppStore: ObservableObject {
             // .app 包内部文件的写入（缓存、日志、自动更新解压）不会改变启动台显示内容。
             // 之前任何 modified 事件都会触发一次全量重扫，这是周期性 CPU 尖峰的来源。
             let path = paths[i]
-            let isAppBundle = path.hasSuffix(".app")
+            let lowercasedPath = path.lowercased()
+            let isAppBundle = lowercasedPath.hasSuffix(".app")
+            // 复制/安装应用时会先产生包内的结构性事件，只看 ".app" 后缀会漏掉这类变化。
+            // 结构变化（新增/删除/改名）放宽到包内路径，写入事件仍然只认包本身与 Info.plist。
+            let touchesAppBundle = isAppBundle || lowercasedPath.contains(".app/")
 
             if mustRescan {
                 shouldReconcile = true
                 break
             }
-            if (created || removed || renamed) && isAppBundle {
+            if (created || removed || renamed) && touchesAppBundle {
                 shouldReconcile = true
                 break
             }
-            if modified && (isAppBundle || path.hasSuffix("/Info.plist")) {
+            if modified && (isAppBundle || lowercasedPath.hasSuffix("/info.plist")) {
                 shouldReconcile = true
                 break
             }
