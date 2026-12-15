@@ -261,6 +261,34 @@ enum LocalizationKey: String {
     case launchAtLoginDescription
     case lockLayoutTitle
     case lockLayoutDescription
+    case categoryAllApps
+    case categoryBrowserClose
+    case categoryBooks
+    case categoryBusiness
+    case categoryDeveloperTools
+    case categoryEducation
+    case categoryEntertainment
+    case categoryFinance
+    case categoryFoodDrink
+    case categoryGames
+    case categoryGraphicsDesign
+    case categoryHealthFitness
+    case categoryLifestyle
+    case categoryMagazinesNewspapers
+    case categoryMedical
+    case categoryMusic
+    case categoryNavigation
+    case categoryNews
+    case categoryPhotoVideo
+    case categoryProductivity
+    case categoryReference
+    case categoryShopping
+    case categorySocialNetworking
+    case categorySports
+    case categoryTravel
+    case categoryUtilities
+    case categoryWeather
+    case categoryOther
     case scanSourcesIntroTitle
     case scanSourcesIntroDescription
     case scanSourcesPlaceholder
@@ -761,6 +789,34 @@ final class LocalizationManager {
                 .launchAtLoginDescription: "After logging into macOS, LaunchNext starts in the background without showing its window.",
                 .lockLayoutTitle: "Lock layout",
                 .lockLayoutDescription: "Prevent rearranging apps and folders until you turn this off.",
+                .categoryAllApps: "All",
+                .categoryBrowserClose: "Close category view",
+                .categoryBooks: "Books",
+                .categoryBusiness: "Business",
+                .categoryDeveloperTools: "Developer Tools",
+                .categoryEducation: "Education",
+                .categoryEntertainment: "Entertainment",
+                .categoryFinance: "Finance",
+                .categoryFoodDrink: "Food & Drink",
+                .categoryGames: "Games",
+                .categoryGraphicsDesign: "Graphics & Design",
+                .categoryHealthFitness: "Health & Fitness",
+                .categoryLifestyle: "Lifestyle",
+                .categoryMagazinesNewspapers: "Magazines & Newspapers",
+                .categoryMedical: "Medical",
+                .categoryMusic: "Music",
+                .categoryNavigation: "Navigation",
+                .categoryNews: "News",
+                .categoryPhotoVideo: "Photo & Video",
+                .categoryProductivity: "Productivity",
+                .categoryReference: "Reference",
+                .categoryShopping: "Shopping",
+                .categorySocialNetworking: "Social Networking",
+                .categorySports: "Sports",
+                .categoryTravel: "Travel",
+                .categoryUtilities: "Utilities",
+                .categoryWeather: "Weather",
+                .categoryOther: "Other",
                 .scanSourcesIntroTitle: "Manage additional app libraries",
                 .scanSourcesIntroDescription: "Add external drives or custom folders so LaunchNext can gather apps beyond the default locations.",
                 .scanSourcesPlaceholder: "Coming soon: choose custom folders here and LaunchNext will scan and stay in sync.",
@@ -1658,6 +1714,34 @@ final class LocalizationManager {
                 .launchAtLoginDescription: "登录后自动后台启动 LaunchNext，窗口保持隐藏，可随时用快捷键唤出。",
                 .lockLayoutTitle: "锁定布局",
                 .lockLayoutDescription: "启用后将禁止拖动图标或文件夹，关闭后可继续调整。",
+                .categoryAllApps: "全部",
+                .categoryBrowserClose: "关闭分类视图",
+                .categoryBooks: "图书",
+                .categoryBusiness: "商务",
+                .categoryDeveloperTools: "开发工具",
+                .categoryEducation: "教育",
+                .categoryEntertainment: "娱乐",
+                .categoryFinance: "财务",
+                .categoryFoodDrink: "美食佳饮",
+                .categoryGames: "游戏",
+                .categoryGraphicsDesign: "图形与设计",
+                .categoryHealthFitness: "健康健美",
+                .categoryLifestyle: "生活",
+                .categoryMagazinesNewspapers: "报刊杂志",
+                .categoryMedical: "医疗",
+                .categoryMusic: "音乐",
+                .categoryNavigation: "导航",
+                .categoryNews: "新闻",
+                .categoryPhotoVideo: "摄影与录像",
+                .categoryProductivity: "效率",
+                .categoryReference: "参考",
+                .categoryShopping: "购物",
+                .categorySocialNetworking: "社交",
+                .categorySports: "体育",
+                .categoryTravel: "旅行",
+                .categoryUtilities: "工具",
+                .categoryWeather: "天气",
+                .categoryOther: "其他",
                 .scanSourcesIntroTitle: "管理额外的应用来源",
                 .scanSourcesIntroDescription: "在这里添加外接磁盘或自定义文件夹，让其中的应用自动显示在 LaunchNext。",
                 .scanSourcesPlaceholder: "功能即将上线：可在此添加或移除自定义目录，LaunchNext 会自动扫描并保持同步。",

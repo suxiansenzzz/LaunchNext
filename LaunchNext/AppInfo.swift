@@ -6,6 +6,7 @@ struct AppInfo: Identifiable, Equatable, Hashable {
     let name: String
     let icon: NSImage
     let url: URL
+    var category: AppCategory = .other
 
     static let transparentPlaceholderIcon: NSImage = {
         let size = NSSize(width: 1, height: 1)
@@ -29,17 +30,69 @@ struct AppInfo: Identifiable, Equatable, Hashable {
         hasher.combine(url.path)
     }
 
+    // MARK: - 名称解析缓存
+    // Bundle 解析与 InfoPlist.strings 读取是扫描阶段的主要开销。
+    // 同一路径在 bundle 修改时间未变时，直接复用上一次的解析结果。
+    private struct NameCacheEntry {
+        let modificationDate: Date?
+        let localizedName: String
+        let englishName: String
+        let category: AppCategory
+    }
+
+    private static let nameCacheLock = NSLock()
+    nonisolated(unsafe) private static var nameCache: [String: NameCacheEntry] = [:]
+
+    private static func bundleModificationDate(of url: URL) -> Date? {
+        try? url.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate
+    }
+
+    private static func cachedNames(for url: URL, modificationDate: Date?) -> NameCacheEntry? {
+        nameCacheLock.lock()
+        defer { nameCacheLock.unlock() }
+        guard let entry = nameCache[url.path], entry.modificationDate == modificationDate else { return nil }
+        return entry
+    }
+
+    private static func storeNames(_ entry: NameCacheEntry, for url: URL) {
+        nameCacheLock.lock()
+        nameCache[url.path] = entry
+        nameCacheLock.unlock()
+    }
+
     // MARK: - 创建 AppInfo
     static func from(url: URL, preferredName: String? = nil, customTitle: String? = nil, loadIcon: Bool = true) -> AppInfo {
         let fallbackName = normalizeCandidate(url.deletingPathExtension().lastPathComponent)
-        let bundle = Bundle(url: url)
-        let localizedName = localizedAppName(for: url,
+
+        let localizedName: String
+        let englishName: String
+        let category: AppCategory
+        // preferredName 会参与英文名推断，带值时跳过缓存
+        let modificationDate = bundleModificationDate(of: url)
+        if preferredName == nil,
+           let cached = cachedNames(for: url, modificationDate: modificationDate) {
+            localizedName = cached.localizedName
+            englishName = cached.englishName
+            category = cached.category
+        } else {
+            let bundle = Bundle(url: url)
+            localizedName = localizedAppName(for: url,
                                              preferredName: preferredName,
                                              fallbackName: fallbackName,
                                              bundle: bundle)
-        let englishName = englishAppName(preferredName: preferredName,
+            englishName = englishAppName(preferredName: preferredName,
                                          fallbackName: fallbackName,
                                          bundle: bundle)
+            category = resolveCategory(bundle?.infoDictionary?["LSApplicationCategoryType"] as? String,
+                                       url: url)
+            if preferredName == nil {
+                storeNames(NameCacheEntry(modificationDate: modificationDate,
+                                          localizedName: localizedName,
+                                          englishName: englishName,
+                                          category: category),
+                           for: url)
+            }
+        }
 
         let shouldUseLocalized = shouldUseLocalizedTitles()
         let chosenName = shouldUseLocalized ? localizedName : englishName
@@ -51,10 +104,10 @@ struct AppInfo: Identifiable, Equatable, Hashable {
         }
 
         if let override = normalizedCustomTitle(customTitle) {
-            return AppInfo(name: override, icon: icon, url: url)
+            return AppInfo(name: override, icon: icon, url: url, category: category)
         }
 
-        return AppInfo(name: chosenName, icon: icon, url: url)
+        return AppInfo(name: chosenName, icon: icon, url: url, category: category)
     }
 
     // Renames and background scan results must display the same override.
@@ -63,6 +116,58 @@ struct AppInfo: Identifiable, Equatable, Hashable {
         let normalized = normalizeCandidate(title)
         return normalized.isEmpty ? nil : normalized
     }
+
+    /// LSApplicationCategoryType 缺失时按安装位置与系统应用名做保守归类，其余进入「其他」。
+    private static func resolveCategory(_ rawValue: String?, url: URL) -> AppCategory {
+        if let rawValue, !rawValue.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            return AppCategory.from(plistValue: rawValue)
+        }
+        if url.path.contains("/Applications/Utilities/") {
+            return .utilities
+        }
+        let baseName = url.deletingPathExtension().lastPathComponent
+        if let hinted = systemAppCategoryHints[baseName] {
+            return hinted
+        }
+        if baseName == "Xcode" {
+            return .developerTools
+        }
+        return .other
+    }
+
+    /// 系统自带应用多数未声明 LSApplicationCategoryType，用固定表补齐常见项。
+    private static let systemAppCategoryHints: [String: AppCategory] = [
+        "Calculator": .utilities,
+        "Clock": .utilities,
+        "Passwords": .utilities,
+        "Terminal": .developerTools,
+        "System Settings": .utilities,
+        "Launchpad": .utilities,
+        "iPhone Mirroring": .utilities,
+        "Photos": .photoVideo,
+        "Photo Booth": .photoVideo,
+        "Music": .music,
+        "Podcasts": .music,
+        "Weather": .weather,
+        "Stocks": .finance,
+        "FindMy": .navigation,
+        "Maps": .navigation,
+        "Home": .lifestyle,
+        "Journal": .lifestyle,
+        "Books": .books,
+        "News": .news,
+        "Mail": .productivity,
+        "Calendar": .productivity,
+        "Reminders": .productivity,
+        "Notes": .productivity,
+        "Shortcuts": .productivity,
+        "Preview": .productivity,
+        "Messages": .socialNetworking,
+        "FaceTime": .socialNetworking,
+        "Image Playground": .graphicsDesign,
+        "Tips": .education,
+        "Playgrounds": .education
+    ]
 
     // MARK: - 获取本地化应用名
     private static func localizedAppName(for url: URL,

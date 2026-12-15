@@ -710,7 +710,10 @@ final class AppStore: ObservableObject {
             126: "↑"
         ]
     }
-    @Published var apps: [AppInfo] = []
+    @Published var apps: [AppInfo] = [] {
+        // 分类派生索引随 apps 的任何变更（含 append/remove）失效，避免逐次全量重算。
+        didSet { categoryIndexCache = nil }
+    }
     @Published var folders: [FolderInfo] = []
     let searchEngine = LaunchpadSearchEngine()
     @Published var items: [LaunchpadItem] = [] {
@@ -1860,6 +1863,10 @@ final class AppStore: ObservableObject {
             triggerGridRefresh()
         }
     }
+
+    /// 分类浏览是会话内的浏览状态，关闭窗口后回到「全部」。
+    @Published var isCategoryBrowserVisible = false
+    @Published var selectedCategory: AppCategory?
 
     // 更新检查相关属性
     @Published var updateState: UpdateState = .idle
@@ -3891,6 +3898,10 @@ final class AppStore: ObservableObject {
                 if didApplyChanges {
                     self.generateCacheAfterScan(rebuild: reasons.contains(.engineChange))
                 }
+                // 面板打开时，若所选分类在本次扫描后已无应用，直接回到「全部」。
+                if let selected = self.selectedCategory, self.apps(in: selected).isEmpty {
+                    self.closeCategoryBrowser()
+                }
                 self.finishApplicationReconciliation(reasons: reasons, succeeded: true,
                                                      retryable: snapshot.shouldRetry)
             }
@@ -5797,6 +5808,52 @@ final class AppStore: ObservableObject {
             self.gridRefreshTrigger = UUID()
         }
     }
+
+    // MARK: - 分类浏览
+
+    /// apps 变更后重建的派生索引：分类 → 去重、按名称升序的应用。
+    /// 只在主线程使用（SwiftUI body / 扫描回调），无需加锁；由 apps 的 didSet 失效。
+    private var categoryIndexCache: [AppCategory: [AppInfo]]?
+
+    /// 单次遍历得到分组结果，避免 chips 与面板各自重复全量扫描与排序。
+    private func categoryIndex() -> [AppCategory: [AppInfo]] {
+        if let cached = categoryIndexCache { return cached }
+        var grouped: [AppCategory: [AppInfo]] = [:]
+        var seen = Set<String>()
+        for app in apps {
+            guard seen.insert(app.url.path).inserted else { continue }
+            grouped[app.category, default: []].append(app)
+        }
+        for key in Array(grouped.keys) {
+            guard let list = grouped[key] else { continue }
+            grouped[key] = list.sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
+        }
+        categoryIndexCache = grouped
+        return grouped
+    }
+
+    func categoryCounts() -> [AppCategory: Int] {
+        categoryIndex().mapValues { $0.count }
+    }
+
+    func appCount(for category: AppCategory) -> Int {
+        categoryIndex()[category]?.count ?? 0
+    }
+
+    func apps(in category: AppCategory) -> [AppInfo] {
+        categoryIndex()[category] ?? []
+    }
+
+    /// 只保留有应用的分类；「其他」始终排在最后。
+    func availableCategories() -> [AppCategory] {
+        let index = categoryIndex()
+        return AppCategory.allCases.filter { !(index[$0]?.isEmpty ?? true) }
+    }
+
+    func closeCategoryBrowser() {
+        isCategoryBrowserVisible = false
+        selectedCategory = nil
+    }
     
     
     // 清除所有持久化的排序和文件夹数据
@@ -7688,5 +7745,160 @@ extension NSEvent.ModifierFlags {
         if contains(.shift) { symbols.append("⇧") }
         if contains(.command) { symbols.append("⌘") }
         return symbols
+    }
+}
+
+enum AppCategory: String, CaseIterable, Identifiable, Codable {
+    case books
+    case business
+    case developerTools
+    case education
+    case entertainment
+    case finance
+    case foodDrink
+    case games
+    case graphicsDesign
+    case healthFitness
+    case lifestyle
+    case magazinesNewspapers
+    case medical
+    case music
+    case navigation
+    case news
+    case photoVideo
+    case productivity
+    case reference
+    case shopping
+    case socialNetworking
+    case sports
+    case travel
+    case utilities
+    case weather
+    case other
+
+    var id: String { rawValue }
+
+    var appStoreIdentifier: String {
+        let suffix = plistSuffix
+        return suffix.isEmpty ? "" : "public.app-category.\(suffix)"
+    }
+
+    var localizationKey: LocalizationKey {
+        switch self {
+        case .books: return .categoryBooks
+        case .business: return .categoryBusiness
+        case .developerTools: return .categoryDeveloperTools
+        case .education: return .categoryEducation
+        case .entertainment: return .categoryEntertainment
+        case .finance: return .categoryFinance
+        case .foodDrink: return .categoryFoodDrink
+        case .games: return .categoryGames
+        case .graphicsDesign: return .categoryGraphicsDesign
+        case .healthFitness: return .categoryHealthFitness
+        case .lifestyle: return .categoryLifestyle
+        case .magazinesNewspapers: return .categoryMagazinesNewspapers
+        case .medical: return .categoryMedical
+        case .music: return .categoryMusic
+        case .navigation: return .categoryNavigation
+        case .news: return .categoryNews
+        case .photoVideo: return .categoryPhotoVideo
+        case .productivity: return .categoryProductivity
+        case .reference: return .categoryReference
+        case .shopping: return .categoryShopping
+        case .socialNetworking: return .categorySocialNetworking
+        case .sports: return .categorySports
+        case .travel: return .categoryTravel
+        case .utilities: return .categoryUtilities
+        case .weather: return .categoryWeather
+        case .other: return .categoryOther
+        }
+    }
+
+    var symbolName: String {
+        switch self {
+        case .books: return "book"
+        case .business: return "briefcase"
+        case .developerTools: return "hammer"
+        case .education: return "graduationcap"
+        case .entertainment: return "theatermasks"
+        case .finance: return "banknote"
+        case .foodDrink: return "fork.knife"
+        case .games: return "gamecontroller"
+        case .graphicsDesign: return "paintpalette"
+        case .healthFitness: return "heart"
+        case .lifestyle: return "leaf"
+        case .magazinesNewspapers: return "newspaper"
+        case .medical: return "stethoscope"
+        case .music: return "music.note"
+        case .navigation: return "location.north.line"
+        case .news: return "doc.text"
+        case .photoVideo: return "camera"
+        case .productivity: return "checkmark.circle"
+        case .reference: return "books.vertical"
+        case .shopping: return "bag"
+        case .socialNetworking: return "person.2"
+        case .sports: return "figure.run"
+        case .travel: return "airplane"
+        case .utilities: return "wrench.and.screwdriver"
+        case .weather: return "cloud.sun"
+        case .other: return "square.grid.2x2"
+        }
+    }
+
+    private var plistSuffix: String {
+        switch self {
+        case .books: return "books"
+        case .business: return "business"
+        case .developerTools: return "developer-tools"
+        case .education: return "education"
+        case .entertainment: return "entertainment"
+        case .finance: return "finance"
+        case .foodDrink: return "food-and-drink"
+        case .games: return "games"
+        case .graphicsDesign: return "graphics-design"
+        case .healthFitness: return "health-and-fitness"
+        case .lifestyle: return "lifestyle"
+        case .magazinesNewspapers: return "magazines-and-newspapers"
+        case .medical: return "medical"
+        case .music: return "music"
+        case .navigation: return "navigation"
+        case .news: return "news"
+        case .photoVideo: return "photo-and-video"
+        case .productivity: return "productivity"
+        case .reference: return "reference"
+        case .shopping: return "shopping"
+        case .socialNetworking: return "social-networking"
+        case .sports: return "sports"
+        case .travel: return "travel"
+        case .utilities: return "utilities"
+        case .weather: return "weather"
+        case .other: return ""
+        }
+    }
+
+    /// `LSApplicationCategoryType` 的历史值与当前值存在差异，这里统一做别名兼容。
+    private var plistAliases: [String] {
+        switch self {
+        case .foodDrink: return ["food-and-drink", "food-drink"]
+        case .healthFitness: return ["healthcare-fitness", "health-and-fitness"]
+        case .magazinesNewspapers: return ["magazines-and-newspapers", "magazines-newspapers"]
+        case .photoVideo: return ["photo-and-video", "photo-video", "photography", "video"]
+        case .other: return []
+        default: return [plistSuffix]
+        }
+    }
+
+    /// `-games` 子类统一折叠到 Games，未知值进入「其他」。
+    static func from(plistValue value: String?) -> AppCategory {
+        guard let value else { return .other }
+        let trimmed = value.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        guard !trimmed.isEmpty else { return .other }
+        let suffix = trimmed.hasPrefix("public.app-category.")
+            ? String(trimmed.dropFirst("public.app-category.".count))
+            : trimmed
+        if suffix == "games" || suffix.hasSuffix("-games") {
+            return .games
+        }
+        return allCases.first { $0.plistAliases.contains(suffix) } ?? .other
     }
 }

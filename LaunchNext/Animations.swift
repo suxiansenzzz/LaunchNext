@@ -19,6 +19,12 @@ enum LNAnimations {
         guard AnimationPreferences.isEnabled else { return .linear(duration: 0.0001) }
         return .easeInOut(duration: AnimationPreferences.baseDuration)
     }
+
+    /// 分类浏览面板交叉淡入淡出。只包裹面板自身，避免全局 spring 逐帧重算整棵视图树。
+    static var panelFade: Animation {
+        guard AnimationPreferences.isEnabled else { return .linear(duration: 0.0001) }
+        return .easeOut(duration: 0.16)
+    }
     
     // MARK: - Transitions
     static var folderOpenTransition: AnyTransition {

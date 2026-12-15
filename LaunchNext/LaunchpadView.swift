@@ -323,6 +323,10 @@ struct LaunchpadView: View {
              if !text.isEmpty {
                  appStore.layoutRevealRequest = nil
                  cancelLegacyItemDrag()
+                 // 搜索一开始就回到网格结果，避免分类面板遮住搜索结果。
+                 if appStore.isCategoryBrowserVisible {
+                     appStore.closeCategoryBrowser()
+                 }
              }
          }
          .onChange(of: appStore.isSetting) { _, visible in
@@ -756,20 +760,33 @@ struct LaunchpadView: View {
             .opacity(isFolderOpen ? 0.1 : 1)
             .allowsHitTesting(!isFolderOpen)
 
+            // 分类栏必须挂进视图树，否则分类浏览面板没有任何入口。
+            if appStore.apps.count > 0 {
+                categoryBar
+                    .padding(.horizontal)
+            }
+
             // 保持原有上下留白，去掉可见的分割线
             Spacer()
                 .frame(height: 16)
 
             GeometryReader { gridGeo in
-                gridRegion(in: gridGeo,
-                           actualTopPadding: actualTopPadding,
-                           actualBottomPadding: actualBottomPadding)
+                if appStore.isCategoryBrowserVisible, let category = appStore.selectedCategory {
+                    categoryBrowserPanel(category: category)
+                } else {
+                    gridRegion(in: gridGeo,
+                               actualTopPadding: actualTopPadding,
+                               actualBottomPadding: actualBottomPadding)
+                }
             }
+            // 只在这一处做一次 0.16s 交叉淡变；原先的 withAnimation(spring) 会让
+            // SwiftUI 在整个弹簧时长内每帧重算整棵视图树，是分类面板掉帧的主因。
+            .animation(LNAnimations.panelFade, value: appStore.isCategoryBrowserVisible)
             .opacity(appStore.shouldShowOnboarding ? 1 : postOnboardingGridOpacity)
             .scaleEffect(appStore.shouldShowOnboarding ? 1 : postOnboardingGridScale)
 
             // Shared by both renderers; hover material stays local to this row.
-            if !appStore.shouldShowOnboarding && pages.count > 1 {
+            if !appStore.shouldShowOnboarding && pages.count > 1 && !appStore.isCategoryBrowserVisible {
                 LaunchpadPageIndicator(pageCount: pages.count,
                                       currentPage: appStore.currentPage,
                                       isActive: !isFolderOpen && isWindowVisible,
@@ -976,6 +993,159 @@ struct LaunchpadView: View {
         }
     }
     
+    // MARK: - 分类浏览
+
+    private var categoryBar: some View {
+        let counts = appStore.categoryCounts()
+        let categories = AppCategory.allCases.filter { counts[$0, default: 0] > 0 }
+        return ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 8) {
+                // 「全部」点下去回到主网格，所以数量要跟网格条目一致；
+                // 分类 chip 则统计该分类面板里会列出的应用数（含已收进文件夹的）。
+                categoryChip(title: appStore.localized(.categoryAllApps),
+                             symbol: "square.grid.2x2",
+                             count: appStore.items.count,
+                             isSelected: appStore.selectedCategory == nil) {
+                    // 面板淡入淡出由 gridRegion 外层的 .animation(panelFade) 负责，
+                    // 这里不再用 withAnimation 包裹全局状态，避免逐帧重算整棵视图树。
+                    appStore.closeCategoryBrowser()
+                }
+                ForEach(categories) { category in
+                    categoryChip(title: appStore.localized(category.localizationKey),
+                                 symbol: category.symbolName,
+                                 count: counts[category, default: 0],
+                                 isSelected: appStore.selectedCategory == category) {
+                        appStore.selectedCategory = category
+                        appStore.isCategoryBrowserVisible = true
+                    }
+                }
+            }
+            // 不再额外内缩：第一个 chip 的左缘和网格内容左缘对齐。
+        }
+        // 尾部渐隐：内容超出可视宽度时给出「还能横向滚动」的暗示，
+        // 避免最后一个 chip 被边缘硬切掉半个字。
+        .mask(
+            LinearGradient(stops: [
+                .init(color: .black, location: 0),
+                .init(color: .black, location: 0.93),
+                .init(color: .clear, location: 1)
+            ], startPoint: .leading, endPoint: .trailing)
+        )
+        // 分类栏与网格同宽（父容器已按 horizontalPadding 内缩）。
+        .frame(maxWidth: .infinity)
+        .frame(height: 30)
+    }
+
+    private func categoryChip(title: String,
+                              symbol: String,
+                              count: Int,
+                              isSelected: Bool,
+                              action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            HStack(spacing: 5) {
+                Image(systemName: symbol)
+                    .font(.system(size: 10, weight: .semibold))
+                Text(title)
+                    .font(.system(size: 11.5, weight: isSelected ? .semibold : .regular))
+                    .lineLimit(1)
+                Text("\(count)")
+                    .font(.system(size: 10, weight: .medium))
+                    .opacity(0.7)
+            }
+            .foregroundStyle(isSelected ? Color.primary : Color.secondary)
+            .padding(.horizontal, 10)
+            .padding(.vertical, 5)
+            .background {
+                Capsule().fill(.regularMaterial)
+                if isSelected {
+                    Capsule().fill(Color.accentColor.opacity(0.22))
+                }
+            }
+            .overlay {
+                Capsule().strokeBorder(Color.primary.opacity(isSelected ? 0.28 : 0.08), lineWidth: 0.8)
+            }
+            .fixedSize(horizontal: true, vertical: false)
+        }
+        .buttonStyle(.plain)
+    }
+
+    private func categoryBrowserPanel(category: AppCategory) -> some View {
+        let apps = appStore.apps(in: category)
+        let iconSize = (currentIconSize > 0 ? currentIconSize : 72) * CGFloat(min(max(appStore.iconScale, 0.6), 1.15))
+        let labelWidth = iconSize * 1.5
+        let columns = [GridItem(.adaptive(minimum: max(92, iconSize * 1.32)), spacing: 18)]
+        return VStack(spacing: 12) {
+            HStack(spacing: 8) {
+                Image(systemName: category.symbolName)
+                    .font(.system(size: 13, weight: .semibold))
+                Text(appStore.localized(category.localizationKey))
+                    .font(.system(size: 15, weight: .semibold))
+                Text("\(apps.count)")
+                    .font(.system(size: 12, weight: .medium))
+                    .foregroundStyle(.secondary)
+                Spacer()
+                Button {
+                    appStore.closeCategoryBrowser()
+                } label: {
+                    toolbarSymbol("xmark.circle")
+                }
+                .buttonStyle(.plain)
+                .help(appStore.localized(.categoryBrowserClose))
+            }
+            .padding(.horizontal, 6)
+
+            ScrollView {
+                LazyVGrid(columns: columns, alignment: .center, spacing: 20) {
+                    ForEach(apps) { app in
+                        Button {
+                            launchApp(app)
+                        } label: {
+                            VStack(spacing: 6) {
+                                Image(nsImage: IconStore.shared.icon(for: app))
+                                    .resizable()
+                                    .interpolation(.high)
+                                    .antialiased(true)
+                                    .frame(width: iconSize, height: iconSize)
+                                Text(app.name)
+                                    .font(.system(size: CGFloat(appStore.iconLabelFontSize) * 0.9, weight: .regular))
+                                    .lineLimit(1)
+                                    .truncationMode(.tail)
+                                    .frame(width: labelWidth)
+                            }
+                        }
+                        .buttonStyle(.plain)
+                        .help(app.name)
+                    }
+                }
+                .padding(.horizontal, 6)
+                .padding(.vertical, 6)
+                .frame(maxWidth: .infinity)
+            }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+        .transition(.opacity)
+    }
+
+    /// 网格内拖到废纸篓热区：真正移入系统回收站，再从扫描结果里消失
+    private func trashAppFromGrid(_ app: AppInfo) {
+        let url = app.url
+        let store = appStore
+        DispatchQueue.global(qos: .userInitiated).async {
+            var resultingURL: NSURL?
+            do {
+                try FileManager.default.trashItem(at: url, resultingItemURL: &resultingURL)
+                DispatchQueue.main.async {
+                    // 不写 hiddenAppPaths：从废纸篓恢复后重新扫描即可再次出现
+                    store.refresh()
+                }
+            } catch {
+                DispatchQueue.main.async {
+                    NSSound.beep()
+                }
+            }
+        }
+    }
+
     private func gridRegion(in geo: GeometryProxy,
                             actualTopPadding: CGFloat,
                             actualBottomPadding: CGFloat) -> AnyView {
@@ -2435,6 +2605,7 @@ extension LaunchpadView {
                 folderPresentation.dismissImmediately()
                 backgroundImageController.windowDidHide()
             }
+            appStore.closeCategoryBrowser()
             selectedIndex = 0
         }
     }
@@ -2475,6 +2646,16 @@ extension LaunchpadView {
             return event
         }
         
+        // 分类浏览面板打开时，按键不驱动主网格选中；ESC 只关闭面板。
+        if appStore.isCategoryBrowserVisible {
+            if event.keyCode == 53 { // esc
+                appStore.closeCategoryBrowser()
+                return nil
+            }
+            return event
+        }
+
+        guard !filteredItems.isEmpty else { return event }
         let code = event.keyCode
         // The CA grid tracks its own drags; draggingItem only covers the classic grid.
         let isItemDragActive = draggingItem != nil || folderPresentation.grid?.isItemDragInProgress == true
