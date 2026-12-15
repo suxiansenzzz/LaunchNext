@@ -1,5 +1,6 @@
 import SwiftUI
 import AppKit
+import Carbon.HIToolbox
 import UniformTypeIdentifiers
 import SwiftData
 import MachO
@@ -68,6 +69,9 @@ struct SettingsView: View {
     @State private var selectedBackupIDs: Set<String> = []
     @State private var capturingShortcutTarget: ShortcutTarget? = nil
     @State private var shortcutCaptureMonitor: Any?
+    @State private var shortcutCaptureTimeout: DispatchWorkItem?
+    @State private var shortcutConflictDetected = false
+    @State private var settingsWindowReference = SettingsWindowReference()
     @State private var pendingShortcut: AppStore.HotKeyConfiguration?
     @State private var cachedAllAppEntries: [AppEntry] = []
     @State private var allAppsVisibleLimit: Int = 10
@@ -229,7 +233,14 @@ struct SettingsView: View {
             .padding(.top, 12)
             .padding(.trailing, 16)
         }
-        .frame(minWidth: 820, minHeight: 640)
+        .frame(minWidth: 820, idealWidth: 820, minHeight: 640, idealHeight: 640)
+        // sheet 会按内容的理想高度撑开窗口；滚动内容把 1630pt 报上去，窗口就被撑到
+        // 屏幕外并裁切，滚动视图的可视高度也等于内容高度，于是完全滚不动。
+        // 上面显式给出 idealWidth/idealHeight，把窗口的初始尺寸钉在可视范围内。
+        .background(
+            SettingsWindowProbe { settingsWindowReference.window = $0 }
+                .frame(width: 0, height: 0)
+        )
         .alert(appStore.localized(.customIconTitle), isPresented: Binding(get: { iconImportError != nil }, set: { if !$0 { iconImportError = nil } })) {
             Button(appStore.localized(.okButton), role: .cancel) { iconImportError = nil }
         } message: {
@@ -659,54 +670,54 @@ private enum SettingsSection: String, CaseIterable, Identifiable {
 
     @ViewBuilder
     private func detailView(for section: SettingsSection) -> some View {
-        GeometryReader { proxy in
-            ZStack(alignment: .top) {
-                Rectangle()
-                    .fill(.ultraThinMaterial)
-                    .frame(height: 160)
-                    .mask(
-                        LinearGradient(
-                            gradient: Gradient(colors: [Color.white.opacity(1), Color.white.opacity(0)]),
-                            startPoint: .top,
-                            endPoint: .bottom
-                        )
+        ZStack(alignment: .top) {
+            Rectangle()
+                .fill(.ultraThinMaterial)
+                .frame(height: 160)
+                .mask(
+                    LinearGradient(
+                        gradient: Gradient(colors: [Color.white.opacity(1), Color.white.opacity(0)]),
+                        startPoint: .top,
+                        endPoint: .bottom
                     )
-                    .allowsHitTesting(false)
+                )
+                .allowsHitTesting(false)
 
-                VStack(alignment: .leading, spacing: 16) {
-                    Text(appStore.localized(section.localizationKey))
-                        .font(.title3.bold())
+            VStack(alignment: .leading, spacing: 16) {
+                Text(appStore.localized(section.localizationKey))
+                    .font(.title3.bold())
+                    .padding(.horizontal, 24)
+
+                // 每个 tab 的内容都在滚动容器里；高度由外部决定，
+                // 不再按内容的理想高度撑开容器，否则内容超出时无法滚动。
+                // 保留滚动条（含 AX 滚动区域），键盘与辅助功能也能滚动。
+                ScrollView(.vertical) {
+                    scrollContent(for: section)
+                        // Keep glass overflow inside the scroll viewport,
+                        // rather than clipping it at the card's side edges.
                         .padding(.horizontal, 24)
-
-                    ScrollView(showsIndicators: false) {
-                        scrollContent(for: section)
-                            // Keep glass overflow inside the scroll viewport,
-                            // rather than clipping it at the card's side edges.
-                            .padding(.horizontal, 24)
-                    }
-                    .scrollDisabled(section == .about || section == .general)
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    .scrollBounceBehavior(.basedOnSize)
-
-                    if section == .general {
-                        // Reserve the controls' native height and anchor them
-                        // to the panel bottom independently of the cards above.
-                        generalActions
-                            .fixedSize(horizontal: false, vertical: true)
-                            .padding(.horizontal, 24)
-                            .padding(.bottom, 16)
-                    }
                 }
-                .padding(.top, 16)
-                .frame(width: proxy.size.width, height: proxy.size.height, alignment: .topLeading)
-            }
-            .background(.ultraThinMaterial)
-            .overlay(alignment: .bottom) {
-                if section == .updates {
-                    updatesFloatingBar
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .scrollBounceBehavior(.basedOnSize)
+
+                if section == .general {
+                    // Reserve the controls' native height and anchor them
+                    // to the panel bottom independently of the cards above.
+                    generalActions
+                        .fixedSize(horizontal: false, vertical: true)
                         .padding(.horizontal, 24)
                         .padding(.bottom, 16)
                 }
+            }
+            .padding(.top, 16)
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        }
+        .background(.ultraThinMaterial)
+        .overlay(alignment: .bottom) {
+            if section == .updates {
+                updatesFloatingBar
+                    .padding(.horizontal, 24)
+                    .padding(.bottom, 16)
             }
         }
     }
@@ -720,7 +731,6 @@ private enum SettingsSection: String, CaseIterable, Identifiable {
         } else {
             VStack(alignment: .leading, spacing: 24) {
                 content(for: section)
-                Spacer(minLength: 0)
             }
             .padding(.top, 12)
             .padding(.bottom, section == .updates ? 92 : 0)
@@ -2423,24 +2433,52 @@ private enum SettingsSection: String, CaseIterable, Identifiable {
     private func startShortcutCapture(for target: ShortcutTarget) {
         stopShortcutCapture(cancel: false)
         pendingShortcut = nil
+        shortcutConflictDetected = false
         capturingShortcutTarget = target
         if target == .launchpad {
             // Temporarily disable active hotkey while user is recording a new one.
             AppDelegate.shared?.updateGlobalHotKey(configuration: nil)
         }
+        // 设置页是贴在无边框浮层窗口上的 sheet：启动台窗口在出现动画结束后会再次
+        // makeKey，sheet 可能因此拿不到键盘焦点，按键根本进不到应用里（本地监听器
+        // 只在应用处于活动状态时才收到事件）。录制前主动把 sheet 激活成 key window。
+        activateSettingsWindow()
         shortcutCaptureMonitor = NSEvent.addLocalMonitorForEvents(matching: [.keyDown]) { event in
             handleShortcutCapture(event: event)
         }
+        scheduleShortcutCaptureTimeout()
+    }
+
+    private func activateSettingsWindow() {
+        NSApp.activate(ignoringOtherApps: true)
+        guard let window = settingsWindowReference.window ?? NSApp.keyWindow ?? NSApp.mainWindow else { return }
+        window.makeKeyAndOrderFront(nil)
+        window.makeFirstResponder(window.contentView)
+    }
+
+    private func scheduleShortcutCaptureTimeout() {
+        shortcutCaptureTimeout?.cancel()
+        let workItem = DispatchWorkItem {
+            // 没有任何按键到达（典型是组合键被系统全局快捷键吃掉，事件根本不会
+            // 进入本应用），给出可感知的结束反馈，而不是一直静默等待。
+            guard capturingShortcutTarget != nil else { return }
+            stopShortcutCapture(cancel: true)
+        }
+        shortcutCaptureTimeout = workItem
+        DispatchQueue.main.asyncAfter(deadline: .now() + 15, execute: workItem)
     }
 
     private func stopShortcutCapture(cancel: Bool) {
         let hadCaptureTarget = capturingShortcutTarget
+        shortcutCaptureTimeout?.cancel()
+        shortcutCaptureTimeout = nil
         if let monitor = shortcutCaptureMonitor {
             NSEvent.removeMonitor(monitor)
             shortcutCaptureMonitor = nil
         }
         if cancel {
             pendingShortcut = nil
+            shortcutConflictDetected = false
             if capturingShortcutTarget != nil { NSSound.beep() }
         }
         capturingShortcutTarget = nil
@@ -2462,8 +2500,35 @@ private enum SettingsSection: String, CaseIterable, Identifiable {
             return nil
         }
 
-        pendingShortcut = AppStore.HotKeyConfiguration(keyCode: event.keyCode, modifierFlags: normalizedFlags)
+        let candidate = AppStore.HotKeyConfiguration(keyCode: event.keyCode, modifierFlags: normalizedFlags)
+        // 组合键若已被系统或其他应用注册（⌘Space 归 Spotlight、⌃Space 归输入法切换等），
+        // 探测注册会失败：此时如实提示「占用」并且不写入。
+        guard isShortcutAvailable(candidate) else {
+            pendingShortcut = nil
+            shortcutConflictDetected = true
+            NSSound.beep()
+            scheduleShortcutCaptureTimeout()
+            return nil
+        }
+
+        shortcutConflictDetected = false
+        pendingShortcut = candidate
+        // 录到可用组合键就直接生效，并结束录制。
+        savePendingShortcut()
         return nil
+    }
+
+    private func isShortcutAvailable(_ configuration: AppStore.HotKeyConfiguration) -> Bool {
+        var probeRef: EventHotKeyRef?
+        let hotKeyID = EventHotKeyID(signature: OSType(0x4C4E5850), id: 1) // 'LNXP'
+        let status = RegisterEventHotKey(configuration.keyCodeUInt32,
+                                         configuration.carbonModifierFlags,
+                                         hotKeyID,
+                                         GetEventDispatcherTarget(),
+                                         0,
+                                         &probeRef)
+        if let probeRef { UnregisterEventHotKey(probeRef) }
+        return status == noErr
     }
 
     private func savePendingShortcut() {
@@ -4009,9 +4074,12 @@ private enum SettingsSection: String, CaseIterable, Identifiable {
                             .background(Color.accentColor.opacity(colorScheme == .dark ? 0.18 : 0.12), in: Capsule())
 
                         if isCapturing {
-                            Text(appStore.localized(.shortcutListening))
+                            Text(shortcutConflictDetected
+                                 ? appStore.localized(.shortcutRegistrationFailed)
+                                 : appStore.localized(.shortcutListening))
                                 .font(.caption.weight(.semibold))
-                                .foregroundStyle(.secondary)
+                                .foregroundStyle(shortcutConflictDetected ? Color.orange : Color.secondary)
+                                .multilineTextAlignment(.trailing)
                         }
                     }
                 }
@@ -6622,6 +6690,34 @@ private enum SettingsSection: String, CaseIterable, Identifiable {
                 .stroke(Color.white.opacity(0.18), lineWidth: 1.4)
         )
         .padding(.bottom, 12)
+    }
+}
+
+// 按住 sheet 实际所在的窗口，供快捷键录制时把它激活成 key window。
+private final class SettingsWindowReference {
+    weak var window: NSWindow?
+}
+
+private struct SettingsWindowProbe: NSViewRepresentable {
+    let onResolve: (NSWindow?) -> Void
+
+    func makeNSView(context: Context) -> NSView {
+        let view = ProbeView()
+        view.onWindowChange = onResolve
+        return view
+    }
+
+    func updateNSView(_ nsView: NSView, context: Context) {
+        (nsView as? ProbeView)?.onWindowChange = onResolve
+    }
+
+    private final class ProbeView: NSView {
+        var onWindowChange: ((NSWindow?) -> Void)?
+
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            onWindowChange?(window)
+        }
     }
 }
 
