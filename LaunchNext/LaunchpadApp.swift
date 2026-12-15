@@ -46,6 +46,8 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSGestureR
     private var isTerminating = false
     private var windowIsVisible = false
     private var isAnimatingWindow = false
+    // 每次淡入淡出递增；动画回调与兜底收尾靠它去重。
+    private var windowAnimationGeneration = 0
     private var pendingShow = false
     private var pendingHide = false
     private var engineMigrationReminder: EngineMigrationReminder?
@@ -1717,18 +1719,30 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSGestureR
             window.contentView?.alphaValue = 1
         }
 
+        // 先恢复窗口状态（可见标记、level、Dock/菜单栏占用）再上屏。反过来的
+        // 顺序会让整屏窗口先以旧 level 出现在屏幕上，随后再被系统做一次空间
+        // 切换去改 level / 隐藏菜单栏，关闭时就会在桌面留下半透明的整屏残影。
+        windowIsVisible = true
+        updateSystemUIVisibility()
+
         window.makeKeyAndOrderFront(nil)
         window.collectionBehavior = [.transient, .canJoinAllApplications, .fullScreenAuxiliary, .ignoresCycle]
         window.orderFrontRegardless()
-        
+
+        // 窗口只是 orderOut，自绘图层一直常驻在上一次的宿主里。上屏后强制
+        // 提交一次绘制，避免 WindowServer 继续合成关闭前的旧表面（残留的
+        // 第二层网格 / 圆角外的重复图标就是那张旧表面）。
+        window.displayIfNeeded()
+        window.contentView?.layer?.setNeedsDisplay()
+        window.contentView?.displayIfNeeded()
+        CATransaction.flush()
+
         // Force window to become key and main window for proper focus
         NSApp.activate(ignoringOtherApps: true)
         window.makeKey()
         window.makeMain()
 
         lastShowAt = Date()
-        windowIsVisible = true
-        updateSystemUIVisibility()
         appStore.reconcileApplicationsOnWindowShow()
         SoundManager.shared.play(.launchpadOpen)
         NotificationCenter.default.post(name: .launchpadWindowShown, object: nil)
@@ -1763,9 +1777,13 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSGestureR
         let shouldPlaySound = wasVisible && !isTerminating
 
         let finalize: () -> Void = {
+            // 先把窗口从 WindowServer 的合成列表里摘掉，再恢复 Dock / 菜单栏与
+            // 窗口 level。全屏模式下窗口铺满整屏、level 高过菜单栏，如果先
+            // updateSystemUIVisibility() 再 orderOut，系统会在菜单栏/Dock 回场
+            // 的空间切换里给这个整屏窗口拍一张快照，关闭后桌面就留下满屏残影。
+            window.orderOut(nil)
             self.windowIsVisible = false
             self.updateSystemUIVisibility()
-            window.orderOut(nil)
             window.alphaValue = 1
             window.contentView?.alphaValue = 1
             self.appStore.isSetting = false
@@ -1815,19 +1833,45 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSGestureR
         }
 
         isAnimatingWindow = true
+        windowAnimationGeneration += 1
+        let generation = windowAnimationGeneration
+        let duration = appStore.windowAnimationDuration
         NSAnimationContext.runAnimationGroup({ ctx in
-            ctx.duration = appStore.windowAnimationDuration
+            ctx.duration = duration
             ctx.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
             window.animator().alphaValue = targetAlpha
-        }, completionHandler: {
-            window.alphaValue = targetAlpha
-            window.contentView?.alphaValue = 1
-            self.isAnimatingWindow = false
-            completion?()
-            if resumePending {
-                self.startPendingWindowTransition()
-            }
+        }, completionHandler: { [weak self] in
+            self?.finishWindowAnimation(generation: generation,
+                                        targetAlpha: targetAlpha,
+                                        resumePending: resumePending,
+                                        completion: completion)
         })
+        // 全屏关闭时紧接着会改 presentationOptions / level，animator 的完成回调
+        // 有可能被系统丢掉。isAnimatingWindow 一旦卡在 true，startPendingWindowTransition()
+        // 的闸门会让此后所有 show/hide 请求（含全局快捷键）静默失效，只能杀进程。
+        // 兜底：动画时长过后仍未收尾就自己收尾，状态与动画正常结束完全一致。
+        DispatchQueue.main.asyncAfter(deadline: .now() + duration + 0.5) { [weak self] in
+            self?.finishWindowAnimation(generation: generation,
+                                        targetAlpha: targetAlpha,
+                                        resumePending: resumePending,
+                                        completion: completion)
+        }
+    }
+
+    private func finishWindowAnimation(generation: Int,
+                                       targetAlpha: CGFloat,
+                                       resumePending: Bool,
+                                       completion: (() -> Void)?) {
+        // 动画回调与兜底只让先到的那个生效。
+        guard generation == windowAnimationGeneration else { return }
+        windowAnimationGeneration += 1
+        window?.alphaValue = targetAlpha
+        window?.contentView?.alphaValue = 1
+        isAnimatingWindow = false
+        completion?()
+        if resumePending {
+            startPendingWindowTransition()
+        }
     }
     
     func windowWillResize(_ sender: NSWindow, to frameSize: NSSize) -> NSSize {
