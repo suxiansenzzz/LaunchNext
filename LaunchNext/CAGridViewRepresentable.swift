@@ -20,6 +20,7 @@ struct CAGridViewRepresentable: NSViewRepresentable {
     var folderPresentation: CAFolderPresentationController? = nil
     var backgroundLabelSample: BackgroundLabelContrast? = nil
     var backgroundLabelTints: [BackgroundLabelContrast.Tint] = []
+    var onTrashDrop: ((AppInfo) -> Void)? = nil
 
     // 监听这些触发器来强制刷新
     var gridRefreshTrigger: UUID { appStore.gridRefreshTrigger }
@@ -102,6 +103,10 @@ struct CAGridViewRepresentable: NSViewRepresentable {
         view.onItemDoubleClicked = { item, index in
             // 双击也处理（兼容）
         }
+
+        // 拖拽到废纸篓移除区
+        view.onTrashDrop = onTrashDrop
+        view.trashDropTitle = appStore.localized(.trashDropTitle)
 
         view.onPageChanged = { [weak view] page in
             // The wheel idle timer runs outside SwiftUI updates. Return can arrive on the next event.
@@ -221,6 +226,7 @@ struct CAGridViewRepresentable: NSViewRepresentable {
             nsView.folderPreviewScale = appStore.enableHighResFolderPreviews ? preferredScale : 1
         }
         nsView.usesLiquidGlassFolders = appStore.folderLiquidGlassEnabled
+        nsView.trashDropTitle = appStore.localized(.trashDropTitle)
         nsView.enableIconPreload = false
         nsView.scrollSensitivity = appStore.scrollSensitivity
         nsView.reverseWheelPagingDirection = appStore.reverseWheelPagingDirection

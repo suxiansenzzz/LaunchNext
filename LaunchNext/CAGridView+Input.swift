@@ -412,6 +412,11 @@ extension CAGridView {
         if isDraggingItem {
             let dragDelta = CGPoint(x: location.x - dragCurrentPoint.x,
                                     y: location.y - dragCurrentPoint.y)
+            // 废纸篓热区优先：否则底部区域会被判定为「拖到 Dock」，永远命中不了热区
+            if trashDropZoneLayer != nil, isPointInTrashDropZone(location) {
+                updateDragging(at: location)
+                return
+            }
             if let app = externalDockDragCandidate(),
                shouldStartExternalDockDrag(localPoint: location,
                                            windowPoint: event.locationInWindow,
@@ -572,6 +577,11 @@ extension CAGridView {
         if isBatchDragging {
             pendingHoverIndex = gridPositionAt(point)
             applyIconPositionUpdate()
+        }
+
+        // 单应用拖拽时显示废纸篓移除区；文件夹与批量拖拽不显示
+        if !isBatchDragging, case .app = item {
+            showTrashDropZone()
         }
 
         // print("🎯 [CAGrid] Started dragging: \(item.name) at index \(index)")
@@ -770,6 +780,22 @@ extension CAGridView {
         // bitmap size stable so the drop can smoothly shrink from the lift scale.
         draggingLayer?.position = point
         CATransaction.commit()
+
+        // 兜底：单应用拖拽时确保移除区已出现（startDragging 之外的路径也覆盖）
+        if !isBatchDragging, trashDropZoneLayer == nil, let item = draggingItem, case .app = item {
+            showTrashDropZone()
+        }
+
+        // 拖到废纸篓移除区：只做高亮提示，不阻断排序预览。
+        // 之前这里直接 return，导致指针经过底部区域时排序完全停止，表现为「图标拖不动」；
+        // 删除动作由 endDragging 的命中判定负责。
+        if !isBatchDragging, trashDropZoneLayer != nil {
+            let inZone = isPointInTrashDropZone(point)
+            if inZone != isTrashDropActive {
+                isTrashDropActive = inZone
+                updateTrashDropZoneHighlight(inZone)
+            }
+        }
 
         // Check edge drag for page flip
         checkEdgeDrag(at: point)
@@ -1455,6 +1481,36 @@ extension CAGridView {
             cancelDragging()
             return
         }
+
+        // 松手落在废纸篓移除区：不排序、不合并，直接移入回收站
+        // 同时检查松手坐标，避免快速拖动时最后一次 updateDragging 没落在热区内
+        if isTrashDropActive || (trashDropZoneLayer != nil && isPointInTrashDropZone(point)) {
+            dragDropPreview = .none
+            pendingDropPreview = nil
+            hoverUpdateTimer?.invalidate()
+            hoverUpdateTimer = nil
+            cancelEdgeDragTimer()
+            clearDropTargetHighlight()
+            hideTrashDropZone()
+            removeDraggingVisuals()
+            // 需在清空 draggingIndex 之前恢复源图标位置与透明度
+            resetIconPositions()
+            isDraggingItem = false
+            draggingIndex = nil
+            draggingItem = nil
+            dropTargetIndex = nil
+            pendingHoverIndex = nil
+            currentHoverIndex = nil
+            originalIconPositions.removeAll()
+            restoreBatchHiddenCompanionLayers()
+            hardSnapToCurrentPage()
+            syncFolderGlass()
+            if case .app(let app) = dragItem {
+                onTrashDrop?(app)
+            }
+            return
+        }
+
         let revisionBeforeDrop = itemsRevision
         let displayedDrop = dragDropPreview
         dragDropPreview = .none
@@ -1538,6 +1594,7 @@ extension CAGridView {
             currentHoverIndex = nil
             originalIconPositions.removeAll()
             hardSnapToCurrentPage()
+            hideTrashDropZone()
             updateDragLanding(at: CACurrentMediaTime())
             return
         }
@@ -1603,6 +1660,8 @@ extension CAGridView {
     }
 
     func cancelDragging() {
+        isTrashDropActive = false
+        hideTrashDropZone()
         dragDropPreview = .none
         pendingDropPreview = nil
         clearDropTargetHighlight()

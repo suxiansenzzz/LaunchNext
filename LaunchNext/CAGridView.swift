@@ -131,6 +131,8 @@ final class CAGridView: NSView, CALayerDelegate, NSDraggingSource {
     var onReorderItems: ((Int, Int) -> Void)?               // 重新排序 (fromIndex, toIndex)
     var onReorderAppBatch: (([String], Int) -> Void)?       // 批量重排（按路径顺序）
     var onRequestNewPage: (() -> Void)?                     // 请求创建新页面
+    var onTrashDrop: ((AppInfo) -> Void)?                   // 拖到废纸篓热区后松手
+    var trashDropTitle: String = "Move to Trash"
     var contextMenuConfiguration = AppContextMenuConfiguration()
     /// Hidden apps among the current search results, marked with a badge.
     var hiddenResultAppPaths: Set<String> = [] {
@@ -179,6 +181,9 @@ final class CAGridView: NSView, CALayerDelegate, NSDraggingSource {
     var dropTargetIndex: Int?
     var dragDropPreview: GridDropPreview = .none
     var pendingDropPreview: GridDropPreview?
+    // 拖拽移除区（废纸篓）
+    var trashDropZoneLayer: CALayer?
+    var isTrashDropActive = false
     var longPressTimer: Timer?
     let longPressDuration: TimeInterval = 0.5
     var pressedIndex: Int?

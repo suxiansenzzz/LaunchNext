@@ -1238,7 +1238,8 @@ struct LaunchpadView: View {
                         selectedIndex: isKeyboardNavigationActive ? selectedIndex : nil,
                         folderPresentation: folderPresentation,
                         backgroundLabelSample: resolvedBackgroundLabelSample,
-                        backgroundLabelTints: backgroundLabelTints
+                        backgroundLabelTints: backgroundLabelTints,
+                        onTrashDrop: { app in trashAppFromGrid(app) }
                     )
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                     .opacity(isFolderOpen ? 0.1 : 1)

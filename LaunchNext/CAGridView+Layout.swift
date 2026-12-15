@@ -536,6 +536,7 @@ extension CAGridView {
 
         // Force layout update, especially important when bounds become valid after items were set
         updateLayout()
+        refreshTrashDropZoneFrame()
         needsLayoutRefresh = false
 
         // Clamp currentPage to valid range after items/pageCount might have changed

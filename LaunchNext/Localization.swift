@@ -271,6 +271,7 @@ enum LocalizationKey: String {
     case tidyLayoutTitle
     case tidyLayoutAction
     case tidyLayoutDescription
+    case trashDropTitle
     case launchpadScreenTitle
     case launchpadScreenMouse
     case launchpadScreenMain
@@ -819,6 +820,7 @@ final class LocalizationManager {
                 .tidyLayoutTitle: "Tidy up",
                 .tidyLayoutAction: "Tidy up",
                 .tidyLayoutDescription: "Remove empty slots and keep icons packed in order.",
+                .trashDropTitle: "Move to Trash",
                 .launchpadScreenTitle: "Show Launchpad on",
                 .launchpadScreenMouse: "Display with pointer",
                 .launchpadScreenMain: "Main display",
@@ -1764,6 +1766,7 @@ final class LocalizationManager {
                 .tidyLayoutTitle: "整理空位",
                 .tidyLayoutAction: "整理空位",
                 .tidyLayoutDescription: "移除图标之间的空位，让应用按当前顺序紧凑排列。",
+                .trashDropTitle: "移到废纸篓",
                 .launchpadScreenTitle: "启动台显示屏幕",
                 .launchpadScreenMouse: "鼠标所在屏幕",
                 .launchpadScreenMain: "主屏幕",
