@@ -1951,9 +1951,42 @@ final class AppStore: ObservableObject {
         }
     }
 
+    @Published var iconTintEnabled: Bool = {
+        UserDefaults.standard.object(forKey: AppStore.iconTintEnabledKey) as? Bool ?? false
+    }() {
+        didSet {
+            guard iconTintEnabled != oldValue else { return }
+            UserDefaults.standard.set(iconTintEnabled, forKey: Self.iconTintEnabledKey)
+            applyIconTint()
+        }
+    }
+
+    @Published var iconTintColor: RGBAColor = AppStore.loadIconTintColor() {
+        didSet {
+            guard iconTintColor != oldValue else { return }
+            Self.persistIconTintColor(iconTintColor)
+            applyIconTint()
+        }
+    }
+
     /// 分类浏览是会话内的浏览状态，关闭窗口后回到「全部」。
     @Published var isCategoryBrowserVisible = false
     @Published var selectedCategory: AppCategory?
+
+    static let defaultIconTintColor = RGBAColor(red: 0.039, green: 0.518, blue: 1.0, alpha: 1.0)
+
+    static func loadIconTintColor() -> RGBAColor {
+        guard let data = UserDefaults.standard.data(forKey: AppStore.iconTintColorKey),
+              let stored = try? JSONDecoder().decode(RGBAColor.self, from: data) else {
+            return defaultIconTintColor
+        }
+        return stored
+    }
+
+    static func persistIconTintColor(_ color: RGBAColor) {
+        guard let data = try? JSONEncoder().encode(color) else { return }
+        UserDefaults.standard.set(data, forKey: AppStore.iconTintColorKey)
+    }
 
     // 更新检查相关属性
     @Published var updateState: UpdateState = .idle
@@ -3315,6 +3348,14 @@ final class AppStore: ObservableObject {
         }
 
         syncLoginItemStatusFromSystem()
+
+        // 启动时把持久化的着色配置同步给图标缓存，后续改动由 didSet 触发重建。
+        IconStore.shared.updateTint(IconTintSpec(
+            enabled: iconTintEnabled,
+            red: iconTintColor.red,
+            green: iconTintColor.green,
+            blue: iconTintColor.blue
+        ))
     }
 
     private static func clampedSearchDebounceMilliseconds(_ value: Double) -> Double {
@@ -5990,6 +6031,22 @@ final class AppStore: ObservableObject {
         FolderPreviewCache.shared.clear()
         IconStore.shared.clear()
         purgeIconRenderCaches()
+    }
+
+    /// 着色配置变化后重建所有图标缓存：原图缓存、着色缓存、文件夹九宫格与 CA 网格位图。
+    private func applyIconTint() {
+        IconStore.shared.updateTint(IconTintSpec(
+            enabled: iconTintEnabled,
+            red: iconTintColor.red,
+            green: iconTintColor.green,
+            blue: iconTintColor.blue
+        ))
+        // updateTint 已清空 IconStore 与 FolderIconBitmapCache，这里只补文件夹预览与已渲染位图。
+        FolderPreviewCache.shared.clear()
+        purgeIconRenderCaches()
+        triggerFolderUpdate()
+        iconCacheRefreshTrigger = UUID()
+        triggerGridRefresh()
     }
 
     private func purgeIconRenderCaches() {

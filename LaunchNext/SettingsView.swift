@@ -2875,6 +2875,9 @@ private enum SettingsSection: String, CaseIterable, Identifiable {
             screenTargetCard
                 .padding(.top, -10)
 
+            iconTintCard
+                .padding(.top, -10)
+
             applicationIconCard
                 .padding(.top, -15)
 
@@ -3003,6 +3006,82 @@ private enum SettingsSection: String, CaseIterable, Identifiable {
                 .fill(Color(nsColor: .windowBackgroundColor))
         )
     }
+
+    private var iconTintCard: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            HStack(alignment: .center, spacing: 16) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(appStore.localized(.iconTintTitle))
+                        .font(.headline)
+                    Text(appStore.localized(.iconTintDescription))
+                        .font(.footnote)
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                Spacer(minLength: 8)
+                Toggle("", isOn: $appStore.iconTintEnabled)
+                    .labelsHidden()
+                    .toggleStyle(.switch)
+            }
+
+            Divider()
+
+            HStack(alignment: .center, spacing: 12) {
+                Text(appStore.localized(.iconTintColorLabel))
+                    .font(.subheadline.weight(.semibold))
+                ColorPicker("", selection: iconTintColorBinding, supportsOpacity: false)
+                    .labelsHidden()
+                    .frame(width: 44)
+                Spacer(minLength: 8)
+                HStack(spacing: 8) {
+                    ForEach(Array(Self.iconTintPresets.enumerated()), id: \.offset) { _, preset in
+                        Button {
+                            appStore.iconTintColor = preset
+                        } label: {
+                            Circle()
+                                .fill(preset.color)
+                                .frame(width: 18, height: 18)
+                                .overlay {
+                                    Circle()
+                                        .strokeBorder(Color.primary.opacity(0.18), lineWidth: 0.5)
+                                }
+                                .overlay {
+                                    if preset == appStore.iconTintColor {
+                                        Circle().strokeBorder(Color.accentColor, lineWidth: 2)
+                                    }
+                                }
+                        }
+                        .buttonStyle(.plain)
+                        .help(appStore.localized(.iconTintPresetLabel))
+                    }
+                }
+            }
+            .disabled(!appStore.iconTintEnabled)
+            .opacity(appStore.iconTintEnabled ? 1 : 0.6)
+        }
+        .padding(12)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(
+            RoundedRectangle(cornerRadius: 16, style: .continuous)
+                .fill(Color(nsColor: .windowBackgroundColor))
+        )
+    }
+
+    private var iconTintColorBinding: Binding<Color> {
+        Binding(
+            get: { appStore.iconTintColor.color },
+            set: { appStore.iconTintColor = AppStore.RGBAColor($0) }
+        )
+    }
+
+    private static let iconTintPresets: [AppStore.RGBAColor] = [
+        AppStore.defaultIconTintColor,
+        AppStore.RGBAColor(red: 0.35, green: 0.34, blue: 0.84, alpha: 1),
+        AppStore.RGBAColor(red: 0.95, green: 0.33, blue: 0.60, alpha: 1),
+        AppStore.RGBAColor(red: 0.19, green: 0.69, blue: 0.40, alpha: 1),
+        AppStore.RGBAColor(red: 0.98, green: 0.58, blue: 0.10, alpha: 1),
+        AppStore.RGBAColor(red: 0.42, green: 0.45, blue: 0.50, alpha: 1)
+    ]
 
     private var loginLayoutCard: some View {
         VStack(alignment: .leading, spacing: 12) {

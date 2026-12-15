@@ -131,7 +131,7 @@ private struct LaunchpadItemButtonContent: View {
                         if let cachedIcon = AppCacheManager.shared.getCachedIcon(for: app.url.path),
                            cachedIcon.size.width > 0,
                            cachedIcon.size.height > 0 {
-                            return cachedIcon
+                            return IconStore.shared.applyingTint(to: cachedIcon, path: app.url.path)
                         }
                         let base = IconStore.shared.icon(for: app)
                         if FileManager.default.fileExists(atPath: app.url.path),

@@ -277,6 +277,10 @@ enum LocalizationKey: String {
     case launchpadScreenFrontmost
     case launchpadScreenDock
     case launchpadScreenDescription
+    case iconTintTitle
+    case iconTintDescription
+    case iconTintColorLabel
+    case iconTintPresetLabel
     case categoryAllApps
     case categoryBrowserClose
     case categoryBooks
@@ -821,6 +825,10 @@ final class LocalizationManager {
                 .launchpadScreenFrontmost: "Active app's display",
                 .launchpadScreenDock: "Display with Dock",
                 .launchpadScreenDescription: "Choose which display the Launchpad opens on. It falls back to the pointer's display when the target is unavailable.",
+                .iconTintTitle: "Icon tint",
+                .iconTintDescription: "Tint every app icon with one color. Turn it off to restore the original icons.",
+                .iconTintColorLabel: "Tint color",
+                .iconTintPresetLabel: "Presets",
                 .categoryAllApps: "All",
                 .categoryBrowserClose: "Close category view",
                 .categoryBooks: "Books",
@@ -1762,6 +1770,10 @@ final class LocalizationManager {
                 .launchpadScreenFrontmost: "当前激活应用的屏幕",
                 .launchpadScreenDock: "Dock 所在屏幕",
                 .launchpadScreenDescription: "选择唤出启动台时所在的屏幕；目标屏幕不可用时会回退到鼠标所在屏幕。",
+                .iconTintTitle: "图标着色",
+                .iconTintDescription: "为所有应用图标统一应用一层着色；关闭后立即恢复原始图标。",
+                .iconTintColorLabel: "着色颜色",
+                .iconTintPresetLabel: "预设颜色",
                 .categoryAllApps: "全部",
                 .categoryBrowserClose: "关闭分类视图",
                 .categoryBooks: "图书",
