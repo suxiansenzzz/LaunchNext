@@ -1291,7 +1291,10 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSGestureR
 
     func updateGlobalHotKey(configuration: AppStore.HotKeyConfiguration?) {
         unregisterGlobalHotKey()
-        guard let configuration else { return }
+        guard let configuration else {
+            appStore.hotKeyRegistrationFailed = false
+            return
+        }
         registerGlobalHotKey(configuration)
     }
 
@@ -1313,6 +1316,11 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSGestureR
         if status != noErr {
             NSLog("LaunchNext: Failed to register launchpad hotkey (status %d)", status)
             hotKeyRef = nil
+            // 多半是组合键已被系统或其他应用占用（⌘Space 尤其常见），
+            // 把状态回给设置页，避免界面上一副「已启用」的样子。
+            appStore.hotKeyRegistrationFailed = true
+        } else {
+            appStore.hotKeyRegistrationFailed = false
         }
     }
 

@@ -87,6 +87,7 @@ enum LocalizationKey: String {
     case shortcutListening
     case shortcutCapturePrompt
     case shortcutNoModifierWarning
+    case shortcutRegistrationFailed
     case dockDragSectionTitle
     case dockDragSectionDescription
     case dockDragEnabledTitle
@@ -739,6 +740,7 @@ final class LocalizationManager {
                 .shortcutListening: "Listening…",
                 .shortcutCapturePrompt: "Press the desired key combination. Press Esc to cancel.",
                 .shortcutNoModifierWarning: "Using no modifier may clash with other apps.",
+                .shortcutRegistrationFailed: "This shortcut is already taken by the system or another app.",
                 .dockDragSectionTitle: "Drag apps to Dock",
                 .dockDragSectionDescription: "Choose where Dock drag should trigger and how far you need to drag before LaunchNext hands off to macOS.",
                 .dockDragEnabledTitle: "Enable Dock drag",
@@ -1685,6 +1687,7 @@ final class LocalizationManager {
                 .shortcutListening: "等待按键…",
                 .shortcutCapturePrompt: "按下想要的快捷键组合，按 Esc 取消。",
                 .shortcutNoModifierWarning: "未使用修饰键可能与其他应用冲突。",
+                .shortcutRegistrationFailed: "该快捷键已被系统或其他应用占用，暂时无法生效。",
                 .dockDragSectionTitle: "拖拽应用到 Dock",
                 .dockDragSectionDescription: "选择拖拽到 Dock 的触发边，并设置在 LaunchNext 交给 macOS 前需要拖动的距离。",
                 .dockDragEnabledTitle: "启用拖拽到 Dock",
@@ -4460,6 +4463,7 @@ final class LocalizationManager {
             .shortcutListening: "等待按鍵…",
             .shortcutCapturePrompt: "按下想要的快速鍵組合，按 Esc 取消。",
             .shortcutNoModifierWarning: "未使用修飾鍵可能與其他應用衝突。",
+            .shortcutRegistrationFailed: "此快速鍵已被系統或其他應用占用，暫時無法生效。",
             .dockDragSectionTitle: "拖曳應用到 Dock",
             .dockDragSectionDescription: "選擇拖曳到 Dock 的觸發邊，並設定在 LaunchNext 交給 macOS 前需要拖動的距離。",
             .dockDragEnabledTitle: "啟用拖曳到 Dock",

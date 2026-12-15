@@ -2311,6 +2311,10 @@ final class AppStore: ObservableObject {
         }
     }
 
+    /// 全局快捷键注册失败（典型是 ⌘Space 已被 Spotlight 占用），
+    /// 让设置页能把「显示着快捷键但按了没反应」这件事讲清楚。
+    @Published var hotKeyRegistrationFailed = false
+
     @Published var dockDragEnabled: Bool = {
         let defaults = UserDefaults.standard
         if let stored = defaults.object(forKey: AppStore.dockDragEnabledKey) as? Bool {
@@ -3653,10 +3657,27 @@ final class AppStore: ObservableObject {
         return result
     }
 
+    static let hotKeyDefaultMigrationKey = "didMigrateHotKeyDefaultShortcut"
+
     private static func loadHotKeyConfiguration() -> HotKeyConfiguration? {
+        let defaults = UserDefaults.standard
+        // 旧版本没有默认快捷键。首次跑到本版本时，已经有偏好的老用户不白送 ⌘Space：
+        // 他们可能此前主动清空过快捷键，直接塞回默认值既会静默改配置，
+        // 也会跟系统 Spotlight 抢同一个组合。全新安装才走默认值。
+        if defaults.object(forKey: hotKeyDefaultMigrationKey) == nil {
+            let hasExistingPreferences = defaults.object(forKey: gridColumnsKey) != nil
+                || defaults.object(forKey: sortModeKey) != nil
+                || defaults.object(forKey: hideMenuBarKey) != nil
+                || defaults.object(forKey: rememberedPageIndexKey) != nil
+                || defaults.dictionary(forKey: globalHotKeyKey) != nil
+            if hasExistingPreferences, defaults.dictionary(forKey: globalHotKeyKey) == nil {
+                defaults.set(true, forKey: globalHotKeyDisabledKey)
+            }
+            defaults.set(true, forKey: hotKeyDefaultMigrationKey)
+        }
         // 用户主动清除过快捷键，就不再套用默认值
-        if UserDefaults.standard.bool(forKey: globalHotKeyDisabledKey) { return nil }
-        if let dict = UserDefaults.standard.dictionary(forKey: globalHotKeyKey),
+        if defaults.bool(forKey: globalHotKeyDisabledKey) { return nil }
+        if let dict = defaults.dictionary(forKey: globalHotKeyKey),
            let config = HotKeyConfiguration(dictionary: dict) {
             return config
         }
@@ -7175,6 +7196,10 @@ final class AppStore: ObservableObject {
     func hotKeyDisplayText(nonePlaceholder: String) -> String {
         guard let config = globalHotKey else { return nonePlaceholder }
         let base = config.displayString
+        // 注册失败时界面必须说实话，否则用户会以为是自己按错了。
+        if hotKeyRegistrationFailed {
+            return base + " • " + localized(.shortcutRegistrationFailed)
+        }
         if config.modifierFlags.isEmpty {
             return base + " • " + localized(.shortcutNoModifierWarning)
         }
