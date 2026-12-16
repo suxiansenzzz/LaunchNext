@@ -323,7 +323,7 @@ extension CAGridView {
     }
 
     func getCachedIcon(for path: String) -> CGImage? {
-        let key = iconCacheKey(for: path)
+        let key = iconCacheKey(for: path, pixelSide: currentRenderMetrics().pixelSide)
         iconCacheLock.lock()
         defer { iconCacheLock.unlock() }
         return iconCache[key]
@@ -331,24 +331,24 @@ extension CAGridView {
 
     /// 位图内容与「路径 + 渲染像素尺寸」强绑定：窗口换到不同倍率的屏幕后，
     /// 旧位图被拉伸就会明显发糊，必须按像素尺寸重新生成。
-    private func iconCacheKey(for path: String) -> String {
-        let pixelSide = Int((iconSize * iconRenderScale).rounded(.up))
-        return "\(path)|\(pixelSide)"
+    /// 像素尺寸由调用方传入，避免后台线程回头去读主线程的布局属性。
+    private func iconCacheKey(for path: String, pixelSide: Int) -> String {
+        "\(path)|\(pixelSide)"
     }
 
     func loadIcon(for path: String, icon: NSImage) -> CGImage? {
-        let key = iconCacheKey(for: path)
+        // 显式按「显示像素」建立位图，避免之后再被任何一层缩放：
+        // 位图尺寸 = iconSize × 屏幕倍率，图层按 1:1 铺满。
+        let metrics = currentRenderMetrics()
+        let scale = metrics.scale
+        let pixelSide = metrics.pixelSide
+        let key = iconCacheKey(for: path, pixelSide: pixelSide)
         iconCacheLock.lock()
         if let cached = iconCache[key] {
             iconCacheLock.unlock()
             return cached
         }
         iconCacheLock.unlock()
-
-        // 显式按「显示像素」建立位图，避免之后再被任何一层缩放：
-        // 位图尺寸 = iconSize × 屏幕倍率，图层按 1:1 铺满。
-        let scale = iconRenderScale
-        let pixelSide = max(1, Int((iconSize * scale).rounded(.up)))
 
         // 关键：源图必须超采样。
         // icns 里通常有 128/256/512/1024 多档表示。若直接取「刚好够用」的 256px

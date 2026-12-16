@@ -1094,7 +1094,7 @@ struct LaunchpadView: View {
     // MARK: - 分类浏览
 
     private var categoryBar: some View {
-        let counts = appStore.categoryCounts()
+        let counts = appStore.categoryCounts(forSearchQuery: appStore.searchQuery)
         let categories = AppCategory.allCases.filter { counts[$0, default: 0] > 0 }
         // 「全部」必须与各分类同口径（都数应用），否则有文件夹时会出现
         // 「其他 159」比「全部 140」还大的怪事：网格把整个文件夹算作一个条目。

@@ -1716,6 +1716,29 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSGestureR
 
     // MARK: - Window animation helpers
 
+    /// 让面板真正拿到键盘焦点。
+    /// 本应用是 LSUIElement（菜单栏常驻、无 Dock 图标），从 `open -a` 拉起、
+    /// 换屏后重新显示、或系统刚唤醒时，系统往往不把应用切到前台：窗口画出来了
+    /// 却不是 key window，挂在 .keyDown 上的本地事件监视器就收不到任何按键，
+    /// 表现成「面板开着，Esc 和方向键全都不好使」。
+    /// 这里连着走三步（应用激活 → 强制上屏 → 设 key），并在下一轮 runloop
+    /// 再补一次，覆盖系统延迟交还焦点的情况。
+    private func activateWindowForKeyboard(_ window: NSWindow) {
+        NSApp.activate(ignoringOtherApps: true)
+        NSRunningApplication.current.activate(options: [.activateAllWindows])
+        window.makeKeyAndOrderFront(nil)
+        window.makeKey()
+        window.makeMain()
+
+        DispatchQueue.main.async { [weak self, weak window] in
+            guard let self, let window, self.windowIsVisible else { return }
+            guard !window.isKeyWindow else { return }
+            NSApp.activate(ignoringOtherApps: true)
+            NSRunningApplication.current.activate(options: [.activateAllWindows])
+            window.makeKey()
+        }
+    }
+
     private func startPendingWindowTransition() {
         guard !isAnimatingWindow else { return }
         if pendingShow {
@@ -1763,9 +1786,7 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSGestureR
         CATransaction.flush()
 
         // Force window to become key and main window for proper focus
-        NSApp.activate(ignoringOtherApps: true)
-        window.makeKey()
-        window.makeMain()
+        activateWindowForKeyboard(window)
 
         lastShowAt = Date()
         appStore.reconcileApplicationsOnWindowShow()

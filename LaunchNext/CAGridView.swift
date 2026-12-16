@@ -41,6 +41,7 @@ final class CAGridView: NSView, CALayerDelegate, NSDraggingSource {
     var rows: Int = 5 { didSet { rebuildLayers() } }
     var iconSize: CGFloat = 72 {
         didSet {
+            refreshRenderMetricsSnapshot()
             guard iconSize != oldValue else { return }
             clearIconCache()
             updateLayout()
@@ -49,7 +50,28 @@ final class CAGridView: NSView, CALayerDelegate, NSDraggingSource {
     var columnSpacing: CGFloat = 24 { didSet { updateLayout() } }
     var rowSpacing: CGFloat = 36 { didSet { updateLayout() } }
     /// 图标位图的渲染倍率，始终跟随窗口所在屏幕，供后台线程生成位图时使用。
-    var iconRenderScale: CGFloat = 2
+    var iconRenderScale: CGFloat = 2 {
+        didSet { refreshRenderMetricsSnapshot() }
+    }
+    /// iconSize / iconRenderScale 由主线程写入，后台线程生成位图时直接读会拿到
+    /// 不一致的组合（新尺寸配旧倍率），这里在主线程维护一份快照供后台读取。
+    private let renderMetricsLock = NSLock()
+    private var renderMetricsSnapshot: (iconSize: CGFloat, scale: CGFloat) = (72, 2)
+
+    func refreshRenderMetricsSnapshot() {
+        let snapshot = (iconSize: iconSize, scale: iconRenderScale)
+        renderMetricsLock.lock()
+        renderMetricsSnapshot = snapshot
+        renderMetricsLock.unlock()
+    }
+
+    /// 一致的一对渲染参数，可安全地在任意线程调用。
+    func currentRenderMetrics() -> (pixelSide: Int, scale: CGFloat) {
+        renderMetricsLock.lock()
+        let snapshot = renderMetricsSnapshot
+        renderMetricsLock.unlock()
+        return (max(1, Int((snapshot.iconSize * snapshot.scale).rounded(.up))), snapshot.scale)
+    }
     var labelFontSize: CGFloat = 12 { didSet { rebuildLayers() } }  // 默认 12pt，比原来大一点
     var labelFontWeight: NSFont.Weight = .medium { didSet { updateLabelFonts() } }
     var showLabels: Bool = true { didSet { updateLabelVisibility() } }

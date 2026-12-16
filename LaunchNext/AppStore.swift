@@ -772,6 +772,8 @@ final class AppStore: ObservableObject {
     private let sortMetadataLock = NSLock()
     private var appUsageDates: [String: Date] = AppStore.loadAppUsageDates()
     private var appInstallDates: [String: Date] = [:]
+    /// 「添加日期」的后台补读是否在进行中，避免反复派发。
+    private var installDatePrefetchInFlight = false
     @Published var items: [LaunchpadItem] = [] {
         didSet {
             // 文件夹成员进/出都会改变 items，分类计数要跟着失效。
@@ -1973,7 +1975,10 @@ final class AppStore: ObservableObject {
             }
             UserDefaults.standard.set(sortMode.rawValue, forKey: Self.sortModeKey)
             applySortModeToItems()
-            if sortMode == .manual {
+            // 只有用户主动切换排序模式时才回滚到上次的手工布局。拖拽图标会隐式
+            // 切到「自定义」，那种情况必须沿用屏幕上的当前顺序：否则一拖就整盘
+            // 跳回旧快照，拖拽落点也跟着错位。
+            if sortMode == .manual, !isSwitchingToManualForEditing {
                 restoreManualOrderSnapshot()
             }
             triggerGridRefresh()
@@ -6004,13 +6009,20 @@ final class AppStore: ObservableObject {
         sortMetadataLock.lock()
         let usage = appUsageDates
         sortMetadataLock.unlock()
-        // 只有按添加日期排序时才需要读取 bundle 时间，避免其他模式产生磁盘 IO
-        let installDates: [String: Date] = mode == .dateAdded
-            ? installDateSnapshot(for: sortable.compactMap { entry in
-                guard let path = entry.path, let url = entry.url else { return nil }
-                return (path: path, url: url)
-            })
-            : [:]
+        // 只有按添加日期排序时才需要 bundle 时间；这里只读缓存，缺的部分丢给后台补，
+        // 排序先用「未知」参与，避免在主线程里对上百个 bundle 逐个 stat 造成卡顿。
+        var installDates: [String: Date] = [:]
+        if mode == .dateAdded {
+            sortMetadataLock.lock()
+            installDates = appInstallDates
+            sortMetadataLock.unlock()
+            if Thread.isMainThread {
+                scheduleInstallDatePrefetch(for: sortable.compactMap { entry in
+                    guard let path = entry.path, let url = entry.url else { return nil }
+                    return (path: path, url: url)
+                })
+            }
+        }
 
         sortable.sort { lhs, rhs in
             let nameOrder = lhs.name.localizedStandardCompare(rhs.name)
@@ -6039,30 +6051,53 @@ final class AppStore: ObservableObject {
         return sortable.map(\.item) + empties
     }
 
-    /// 读取应用 bundle 的创建时间作为「添加日期」，带缓存避免重复 IO。
-    private func installDateSnapshot(for entries: [(path: String, url: URL)]) -> [String: Date] {
+    /// 后台读取应用 bundle 的创建时间作为「添加日期」。
+    /// 逐个 stat 上百个 bundle 放在主线程会明显卡一下，所以拆成「先用缓存排序，
+    /// 缺的在后台补齐，补完再重排一次」。
+    private func scheduleInstallDatePrefetch(for entries: [(path: String, url: URL)]) {
+        guard !installDatePrefetchInFlight else { return }
         sortMetadataLock.lock()
-        let cached = appInstallDates
+        let missing = entries.filter { appInstallDates[$0.path] == nil }
         sortMetadataLock.unlock()
+        guard !missing.isEmpty else { return }
 
-        var resolved = cached
-        for entry in entries where resolved[entry.path] == nil {
-            let values = try? entry.url.resourceValues(forKeys: [.creationDateKey, .contentModificationDateKey])
-            resolved[entry.path] = values?.creationDate
-                ?? values?.contentModificationDate
-                ?? Date.distantPast
+        installDatePrefetchInFlight = true
+        DispatchQueue.global(qos: .utility).async { [weak self] in
+            guard let self else { return }
+            var resolved: [String: Date] = [:]
+            resolved.reserveCapacity(missing.count)
+            for entry in missing {
+                let values = try? entry.url.resourceValues(forKeys: [.creationDateKey, .contentModificationDateKey])
+                resolved[entry.path] = values?.creationDate
+                    ?? values?.contentModificationDate
+                    ?? Date.distantPast
+            }
+            self.sortMetadataLock.lock()
+            for (path, date) in resolved {
+                self.appInstallDates[path] = date
+            }
+            self.sortMetadataLock.unlock()
+
+            DispatchQueue.main.async {
+                self.installDatePrefetchInFlight = false
+                // 补齐期间用户可能已经切走，别为过期的排序再刷一遍界面。
+                guard self.sortMode == .dateAdded else { return }
+                self.applySortModeToItems()
+                self.triggerGridRefresh()
+            }
         }
-
-        sortMetadataLock.lock()
-        appInstallDates = resolved
-        sortMetadataLock.unlock()
-        return resolved
     }
 
+    /// 拖拽导致的「隐式切到自定义排序」正在进行，此时不能回滚手工布局快照。
+    private var isSwitchingToManualForEditing = false
+
     /// 非自定义排序时用户拖拽图标，视为要回到自定义顺序。
+    /// 这条路径必须保留屏幕上的当前顺序，不能被手工布局快照覆盖。
     private func switchToManualOrderForEditing() {
         guard sortMode != .manual else { return }
+        isSwitchingToManualForEditing = true
         sortMode = .manual
+        isSwitchingToManualForEditing = false
     }
 
     // 触发文件夹更新，通知所有相关视图刷新图标
@@ -6269,6 +6304,47 @@ final class AppStore: ObservableObject {
 
     func categoryCounts() -> [AppCategory: Int] {
         categoryIndex().mapValues { $0.count }
+    }
+
+    /// 搜索状态下分类栏的数字要跟着结果走，否则用户看到「工具 63」却只搜出 2 个，
+    /// 会以为筛选坏了。这里只统计命中的条目，没有命中的分类自然从栏里消失。
+    func categoryCounts(forSearchQuery query: String) -> [AppCategory: Int] {
+        categoryIndex(forSearchQuery: query).mapValues { $0.count }
+    }
+
+    private var categorySearchCache: (query: String, revision: UUID, result: [AppCategory: [AppInfo]])?
+
+    private func categoryIndex(forSearchQuery query: String) -> [AppCategory: [AppInfo]] {
+        let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return categoryIndex() }
+        if let cache = categorySearchCache, cache.query == trimmed, cache.revision == gridRefreshTrigger {
+            return cache.result
+        }
+
+        let matched = searchEngine.cachedFilter(items: items,
+                                                searchOnlyItems: hiddenSearchItems,
+                                                query: query,
+                                                fuzzyEnabled: fuzzySearchEnabled,
+                                                contentRevision: gridRefreshTrigger)
+        var matchedPaths = Set<String>()
+        for item in matched {
+            switch item {
+            case .app(let app):
+                matchedPaths.insert(app.url.path)
+            case .folder(let folder):
+                for app in folder.apps { matchedPaths.insert(app.url.path) }
+            case .empty, .missingApp:
+                break
+            }
+        }
+
+        var result: [AppCategory: [AppInfo]] = [:]
+        for (category, apps) in categoryIndex() {
+            let hits = apps.filter { matchedPaths.contains($0.url.path) }
+            if !hits.isEmpty { result[category] = hits }
+        }
+        categorySearchCache = (trimmed, gridRefreshTrigger, result)
+        return result
     }
 
     func appCount(for category: AppCategory) -> Int {
