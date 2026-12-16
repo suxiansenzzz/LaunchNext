@@ -132,6 +132,13 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSGestureR
         }
 
         if appStore.isFullscreenMode { updateWindowMode(isFullscreen: true) }
+
+        // 启动扫描要读几百个 bundle 与 InfoPlist，临时对象释放后 malloc zone 仍会
+        // 攥着空闲页不放，表现为常驻内存里一块醒目的碎片。扫描结束后主动回收一次，
+        // 把这些页还给系统（不影响任何仍在引用的对象）。
+        DispatchQueue.main.asyncAfter(deadline: .now() + 8) {
+            malloc_zone_pressure_relief(nil, 0)
+        }
     }
 
     private func runHeadlessModeIfRequested() -> Bool {

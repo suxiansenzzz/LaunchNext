@@ -120,6 +120,15 @@ final class CAGridView: NSView, CALayerDelegate, NSDraggingSource {
     // 图标缓存
     var iconCache: [String: CGImage] = [:]
     let iconCacheLock = NSLock()
+    /// 位图缓存当前占用的字节数。条目数上限挡不住大图标：
+    /// 图标放到最大时单张位图接近 1MB，400 条就是数百 MB。
+    var iconCacheCost: Int = 0
+    /// 图标位图缓存的字节上限（约 60MB）。
+    static let iconCacheByteLimit = 60 * 1024 * 1024
+    /// 面板隐藏后延迟回收位图的定时器。
+    var idleIconReleaseWorkItem: DispatchWorkItem?
+    /// 是否有一批图标位图被空闲回收过。为 false 时恢复路径直接返回，翻页零开销。
+    var hasReleasedIconBitmaps = false
     var enableIconPreload: Bool = false
 
     // 回调
@@ -376,6 +385,10 @@ final class CAGridView: NSView, CALayerDelegate, NSDraggingSource {
 
         syncFolderGlass()
 
+        // 空闲回收过的位图要在动画开始前补回来，否则打开瞬间会看到空白图标。
+        cancelIdleIconRelease()
+        restoreIconBitmaps(around: currentPage)
+
         // 立即安装滚轮事件监听器（如果没有）
         if scrollEventMonitor == nil {
             // print("🔄 [CAGrid #\(instanceId)] Reinstalling scroll monitor on window show")
@@ -418,6 +431,8 @@ final class CAGridView: NSView, CALayerDelegate, NSDraggingSource {
         finishDragLanding()
         removeFolderCreationHighlight()
         resetFolderGlass()
+        // 面板隐藏后用不到图标位图了，先挂着定时回收（快速开关不会触发）。
+        scheduleIdleIconRelease()
     }
 
     @objc func appDidBecomeActive(_ notification: Notification) {
@@ -718,6 +733,10 @@ final class CAGridView: NSView, CALayerDelegate, NSDraggingSource {
         }
         currentPage = newPage
 
+        // 目标页与相邻页要参与/紧邻这次动画，先把空闲回收掉的位图补回来。
+        cancelIdleIconRelease()
+        restoreIconBitmaps(around: newPage)
+
         // 如果 bounds 还没准备好，只更新 currentPage，实际滚动交给 layout() 处理
         guard bounds.width > 0 else {
             if pageChanged {
@@ -870,7 +889,9 @@ final class CAGridView: NSView, CALayerDelegate, NSDraggingSource {
         finishDragLanding()
         iconCacheLock.lock()
         iconCache.removeAll()
+        iconCacheCost = 0
         iconCacheLock.unlock()
+        hasReleasedIconBitmaps = false
     }
 
     func refreshLayout() {

@@ -60,6 +60,8 @@ extension CAGridView {
             }
         }
         iconLayers.removeAll()
+        // 新建的图层会重新取图标位图，空闲回收标记随之失效。
+        hasReleasedIconBitmaps = false
 
         guard !items.isEmpty else {
             restoreMergePreviewAfterRebuild(previousCreationHighlight: nil)
@@ -287,6 +289,7 @@ extension CAGridView {
         iconRenderScale = backing
         iconCacheLock.lock()
         iconCache.removeAll()
+        iconCacheCost = 0
         iconCacheLock.unlock()
         for pageLayers in iconLayers {
             for container in pageLayers {
@@ -375,10 +378,14 @@ extension CAGridView {
 
         iconCacheLock.lock()
         // 位图缓存必须有上限：图层已持有 contents，清空不会闪屏，下次刷新重新生成。
-        if iconCache.count >= 400 {
+        // 同时按字节数封顶，图标放大后单张接近 1MB，只按条数限制会堆到几百 MB。
+        let cost = pixelSide * pixelSide * 4
+        if iconCache.count >= 400 || iconCacheCost + cost > Self.iconCacheByteLimit {
             iconCache.removeAll()
+            iconCacheCost = 0
         }
         iconCache[key] = cgImage
+        iconCacheCost += cost
         iconCacheLock.unlock()
 
         return cgImage
@@ -396,6 +403,82 @@ extension CAGridView {
             }
             // print("✅ [CAGrid] Icons preloaded")
         }
+    }
+
+    // MARK: - Idle Memory Reclaim
+
+    /// 面板隐藏后延迟回收图标位图。启动台绝大多数时间是不可见的，
+    /// 一份全分辨率的图标位图常驻没有意义；快速开关面板不会触发回收，
+    /// 只有长时间不用才需要付这两份内存。
+    func scheduleIdleIconRelease() {
+        idleIconReleaseWorkItem?.cancel()
+        let work = DispatchWorkItem { [weak self] in
+            self?.performIdleIconRelease()
+        }
+        idleIconReleaseWorkItem = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + 60, execute: work)
+    }
+
+    func cancelIdleIconRelease() {
+        idleIconReleaseWorkItem?.cancel()
+        idleIconReleaseWorkItem = nil
+    }
+
+    private func performIdleIconRelease() {
+        idleIconReleaseWorkItem = nil
+        // 拖拽或翻页动画进行中不要抽走位图，等这轮结束再试。
+        guard !isDragging, !isScrollAnimating, !isPageDragging, !isBatchDragging,
+              dragLanding == nil, folderDissolveTransition == nil else {
+            scheduleIdleIconRelease()
+            return
+        }
+
+        iconCacheLock.lock()
+        iconCache.removeAll()
+        iconCacheCost = 0
+        iconCacheLock.unlock()
+
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        for pageLayers in iconLayers {
+            for container in pageLayers {
+                guard let iconLayer = container.sublayers?.first(where: { $0.name == "icon" }),
+                      iconLayer.contents != nil,
+                      iconLayer.value(forKey: "iconPath") is String else { continue }
+                iconLayer.contents = nil
+                iconLayer.setValue(true, forKey: "iconContentsReleased")
+            }
+        }
+        CATransaction.commit()
+
+        hasReleasedIconBitmaps = true
+        IconStore.shared.clear()
+        FolderPreviewCache.shared.clear()
+        // 位图刚被整批释放，顺手把 malloc zone 里的空闲页也交还系统。
+        malloc_zone_pressure_relief(nil, 0)
+    }
+
+    /// 补回指定页及相邻页的图标位图；更远的页等翻到附近时再补。
+    /// 回收时已经清空了位图缓存，这里会按原路径重新生成。
+    func restoreIconBitmaps(around page: Int) {
+        guard hasReleasedIconBitmaps, !iconLayers.isEmpty else { return }
+        var stillReleased = false
+        for (index, pageLayers) in iconLayers.enumerated() {
+            let isNear = abs(index - page) <= 1
+            for container in pageLayers {
+                guard let iconLayer = container.sublayers?.first(where: { $0.name == "icon" }),
+                      iconLayer.contents == nil,
+                      iconLayer.value(forKey: "iconContentsReleased") as? Bool == true,
+                      let path = iconLayer.value(forKey: "iconPath") as? String else { continue }
+                guard isNear else {
+                    stillReleased = true
+                    continue
+                }
+                iconLayer.setValue(false, forKey: "iconContentsReleased")
+                reloadIconLayer(iconLayer, path: path)
+            }
+        }
+        hasReleasedIconBitmaps = stillReleased
     }
 
     // MARK: - Layout

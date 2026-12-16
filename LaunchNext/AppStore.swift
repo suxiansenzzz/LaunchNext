@@ -4051,17 +4051,21 @@ final class AppStore: ObservableObject {
             let layoutPathsByTarget = snapshot.layoutPathsByTarget(savedPathOrder: savedPathOrder)
             var found: [(app: AppInfo, targetPath: String)] = []
             for url in snapshot.applicationURLs {
-                let path = layoutPathsByTarget[url.path] ?? url.path
-                // Keep the default name so clearing an override during the scan
-                // can restore it. User-owned titles are read only on the main queue.
-                let metadata = self.appInfo(from: url, includeCustomTitle: false)
-                // 分类是扫描时解析出来的元数据，重建 AppInfo 时必须带上，
-                // 否则会退回默认的「其他」，分类栏退化成一个「其他」。
-                let app = AppInfo(name: metadata.name,
-                                  icon: metadata.icon,
-                                  url: URL(fileURLWithPath: path),
-                                  category: metadata.category)
-                found.append((app, url.path))
+                // 每个应用都要读 bundle 与多语言 InfoPlist.strings，临时对象很多。
+                // 用 autoreleasepool 逐项归还，避免启动扫描把 malloc zone 撑成碎片。
+                autoreleasepool {
+                    let path = layoutPathsByTarget[url.path] ?? url.path
+                    // Keep the default name so clearing an override during the scan
+                    // can restore it. User-owned titles are read only on the main queue.
+                    let metadata = self.appInfo(from: url, includeCustomTitle: false)
+                    // 分类是扫描时解析出来的元数据，重建 AppInfo 时必须带上，
+                    // 否则会退回默认的「其他」，分类栏退化成一个「其他」。
+                    let app = AppInfo(name: metadata.name,
+                                      icon: metadata.icon,
+                                      url: URL(fileURLWithPath: path),
+                                      category: metadata.category)
+                    found.append((app, url.path))
+                }
             }
 
             DispatchQueue.main.async {
